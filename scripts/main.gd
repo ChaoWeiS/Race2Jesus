@@ -41,6 +41,7 @@ class Player:
 	var finish_time := 0.0
 	var in_race := false
 	var connected := true
+	var left_game := false          # pressed LEAVE during/after a race: kept in the results until Play Again
 	var dropped_at := 0.0
 	var is_bot := false
 	var bot_rate := 6.0
@@ -771,7 +772,7 @@ func _show_results() -> void:
 		var nm := UI.label(p.name, fsize + 4, p.color.darkened(0.2), true)
 		nm.custom_minimum_size.x = 300
 		row.add_child(nm)
-		var time_txt := "%.1fs" % p.finish_time if p.finished else ("DNF" if p.connected else "OFFLINE")
+		var time_txt := "%.1fs" % p.finish_time if p.finished else ("DNF" if p.connected else ("LEFT" if p.left_game else "OFFLINE"))
 		if race_mode == "hurdles" and p.trips > 0:
 			time_txt += "   %d trip%s" % [p.trips, "" if p.trips == 1 else "s"]
 		var tm := UI.label(time_txt, fsize, UI.INK, false)
@@ -1181,6 +1182,17 @@ func _on_player_dropped(pid: String) -> void:
 
 
 func _on_player_quit(pid: String) -> void:
+	var p: Player = players.get(pid)
+	if p and p.in_race and (phase == Phase.RACING or phase == Phase.FINISHED):
+		# Keep their place in this race's results; they're removed at Play Again.
+		p.connected = false
+		p.left_game = true
+		p.runner.set_connected(false)
+		_standings_dirty = true
+		if phase == Phase.FINISHED:
+			_show_results()
+		_check_race_end()
+		return
 	_remove_player(pid)
 
 

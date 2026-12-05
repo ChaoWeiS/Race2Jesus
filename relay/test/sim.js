@@ -44,6 +44,11 @@ for (let i = 0; i < Number(count); i++) {
         foot = foot === "L" ? "R" : "L"; sent++;
       }, 1000 / rate);
     }
+    if (last.place && timer && process.env.LEAVE_AFTER_FINISH && i === Number(count) - 1) {
+      clearInterval(timer); timer = null;
+      console.log(`${name}: finished ${last.place}, then pressed LEAVE`);
+      ws.send(JSON.stringify({ type: "leave" })); ws.close(); return;
+    }
     if (last.place && timer) { clearInterval(timer); timer = null; console.log(`${name}: finished ${last.place} (host says ${last.steps} steps, sent ${sent}, trips ${last.trips})`); }
     if (last.ph === "finished") { console.log(`${name}: phases ${phases.join(" > ")}`); ws.close(); }
   });

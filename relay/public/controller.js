@@ -248,6 +248,14 @@
     $("done-place").textContent = place ? `${ordinal(place)} place!` : "Race over";
     $("done-emoji").textContent = place === 1 ? "🏆" : place ? "🤗" : "🏁";
     $("done-note").textContent = phase === "finished" ? "Race over! Look at the big screen." : "Waiting for the others…";
+    // LEAVE only once the whole race is over, and not tappable straight away, so a last
+    // excited tap on the foot buttons can't land on it and throw you out of the results.
+    const leave = $("leave-btn");
+    if (phase !== "finished") { leave.classList.add("hidden"); leave.disabled = true; }
+    else if (leave.classList.contains("hidden")) {
+      leave.classList.remove("hidden"); leave.disabled = true;
+      setTimeout(() => { leave.disabled = false; }, 2000);
+    }
     show("done");
   }
 
