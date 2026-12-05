@@ -162,4 +162,3 @@ input:focus { outline: 4px solid var(--gold); }
 @keyframes pulse { to { transform: scale(1.08); } }
 .progress { position: relative; }
 .hurdle-tick { position: absolute; top: -2px; bottom: -2px; width: 6px; margin-left: -3px; background: var(--red); border-left: 2px solid var(--ink); border-right: 2px solid var(--ink); }
-.screen.race.tripped .pedal { filter: grayscale(0.8); opacity: 0.6; }

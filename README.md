@@ -80,7 +80,7 @@ GitHub Pages is updated automatically by `.github/workflows/build.yml` on every 
 * **HURDLES**: same, but every runner's lane has hurdles (about one every 10 steps).
   At a hurdle the phone flashes **JUMP!** and both buttons turn gold: press **both at the
   same time** (within a quarter of a second) to leap over. Tapping only one foot at a hurdle
-  makes you **trip** (frozen for 0.7 s). Before the countdown, an instructions screen explains
+  makes you **trip**: you stay stuck at the hurdle, and no steps count, until you press both. Before the countdown, an instructions screen explains
   this on the big screen (with a little animation). Each phone gets a **practice** jump; names
   light up on the big screen as people manage it. It starts by itself after 20 s, or press
   **READY, GO!** / Enter. Results show how many times each runner tripped.

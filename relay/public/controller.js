@@ -22,8 +22,8 @@
   let lastCount = null;
   let mode = "sprint";
   let hurdles = [];
-  let lastTrips = 0;
-  let stunUntil = 0;
+  let seq = 0;                     // every tap gets a number...
+  let unacked = [];                // ...and these counted taps aren't confirmed by the big screen yet
   let wakeLock = null;
 
   // ------------------------------------------------------------ helpers --
@@ -104,6 +104,7 @@
     ws = new WebSocket(wsUrl());
     ws.onopen = () => {
       retryDelay = 500;
+      seq = 0; unacked = [];
       banner("");
       ws.send(JSON.stringify({ type: "join", room: session.room, name: session.name, pid: session.pid, token: session.token }));
     };
@@ -122,6 +123,12 @@
 
   function sendToHost(data) {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "msg", data }));
+  }
+  /** A step or jump. counted = we expect it to move us forward (shown straight away). */
+  function sendMove(data, counted) {
+    data.n = ++seq;
+    if (counted) unacked.push(seq);
+    sendToHost(data);
   }
 
   function handle(m) {
@@ -170,8 +177,7 @@
     mode = s.mode || "sprint";
     const newHurdles = s.hurdles || [];
     if (newHurdles.join() !== hurdles.join()) { hurdles = newHurdles; drawHurdleTicks(); }
-    if (phase === "racing" && (s.trips || 0) > lastTrips) showTrip();
-    lastTrips = s.trips || 0;
+
     setPlayerColor(s.color);
     if (s.name) { $("race-name").textContent = s.name; $("wait-badge").textContent = s.name; }
 
@@ -180,14 +186,17 @@
       $("practice-msg").textContent = "Practice now: press BOTH!";
       $("practice-msg").classList.remove("good");
     }
-    if (phase !== "racing") {
+    if (phase !== "racing" || prevPhase !== "racing") {
+      unacked = [];
       localSteps = s.steps || 0;
-      if (phase === "lobby" || phase === "countdown") nextFoot = "L";
+      if (phase !== "racing") nextFoot = "L";
+      else if (s.next) nextFoot = s.next;
     } else {
-      // Host is the referee; we only run ahead of it, never behind.
-      if (prevPhase !== "racing") localSteps = s.steps || 0;
-      else localSteps = Math.max(localSteps, s.steps || 0);
-      if (s.next) nextFoot = s.next;
+      // The big screen is the referee. Our count = its count + taps it hasn't seen yet,
+      // so a tap it rejected (too fast, wrong foot, at a hurdle) never keeps counting here.
+      if (typeof s.ack === "number") unacked = unacked.filter((n) => n > s.ack);
+      localSteps = (s.steps || 0) + unacked.length;
+      if (unacked.length === 0 && s.next) nextFoot = s.next;
     }
     render();
   }
@@ -263,19 +272,19 @@
     $("pedal-R").classList.toggle("active", jump || nextFoot === "R");
     $("pedal-L").classList.toggle("jump", jump);
     $("pedal-R").classList.toggle("jump", jump);
-    $("jump-banner").classList.toggle("hidden", !jump || Date.now() < stunUntil);
+    if (!jump) $("trip-banner").classList.add("hidden");
+    $("jump-banner").classList.toggle("hidden", !jump || !$("trip-banner").classList.contains("hidden"));
   }
-  function showTrip() {
-    stunUntil = Date.now() + 700;
+  let tripTimer = null;
+  function showTrip() {   // one foot at a hurdle: stuck until BOTH are pressed
     tripSound(); vibrate([60, 40, 120]);
+    for (const id of ["pedal-L", "pedal-R"]) {
+      const el = $(id); el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake");
+    }
     $("trip-banner").classList.remove("hidden");
     $("jump-banner").classList.add("hidden");
-    $("screen-race").classList.add("tripped");
-    setTimeout(() => {
-      $("trip-banner").classList.add("hidden");
-      $("screen-race").classList.remove("tripped");
-      updatePedals();
-    }, 700);
+    clearTimeout(tripTimer);
+    tripTimer = setTimeout(() => { $("trip-banner").classList.add("hidden"); updatePedals(); }, 900);
   }
 
   // ----------------------------------------------------------- pedals --
@@ -293,7 +302,6 @@
     const now = performance.now();
     const jumpMode = practice || atHurdle();
     if (!jumpMode) { downAt[foot] = now; tap(foot, el); return; }
-    if (!practice && Date.now() < stunUntil) return;
     if (held[other] || now - downAt[other] < JUMP_WINDOW) {
       clearTimeout(pending); pending = null;
       downAt.L = downAt.R = 0;
@@ -318,9 +326,10 @@
   }
 
   function tap(foot, el) {
-    if (phase !== "racing" || (st && st.place) || Date.now() < stunUntil) return;
-    if (atHurdle()) {   // one foot at a hurdle
-      sendToHost({ k: "step", f: foot });
+    if (phase !== "racing" || (st && st.place)) return;
+    if (atHurdle()) {   // one foot at a hurdle: no step, you're stuck (the big screen shows a stumble)
+      sendMove({ k: "step", f: foot }, false);
+      showTrip();
       return;
     }
     if (foot !== nextFoot) {
@@ -328,7 +337,7 @@
       buzz(); vibrate(80);
       return;
     }
-    sendToHost({ k: "step", f: foot });
+    sendMove({ k: "step", f: foot }, true);
     nextFoot = foot === "L" ? "R" : "L";
     localSteps++;
     stepSound();
@@ -339,7 +348,7 @@
 
   function jump() {
     if (phase !== "racing" || (st && st.place)) return;
-    sendToHost({ k: "jump" });
+    sendMove({ k: "jump" }, true);
     localSteps++;
     nextFoot = "L";
     jumpSound(); vibrate(40);

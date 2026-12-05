@@ -22,7 +22,7 @@ const LOBBY_DROP_GRACE := 20.0   # seconds an offline player keeps their spot in
 const SETTINGS_PATH := "user://settings.cfg"
 const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"]]
 const HOWTO_TIME := 20.0         # seconds the hurdles instructions stay up (host can skip)
-const TRIP_MS := 700             # tripping over a hurdle freezes you this long
+const TRIP_FX_MS := 350          # at most one stumble animation/sound this often
 const HURDLE_GAP := 3.0          # extra track space (in steps) each hurdle takes up
 
 
@@ -43,8 +43,10 @@ class Player:
 	var bot_rate := 6.0
 	var bot_timer := 0.0
 	var last_step_ms := 0
-	var trips := 0
-	var stun_until_ms := 0
+	var trips := 0                  # hurdles this runner tripped at (each counted once)
+	var last_trip_ms := 0
+	var last_trip_step := -1
+	var last_seq := 0               # number of the last tap message from this phone (echoed as "ack")
 	var practiced := false
 	var hurdle_nodes: Array[Hurdle] = []
 	var runner: Runner
@@ -536,7 +538,7 @@ func _build_howto_card(root: Control) -> void:
 	row.add_child(rules)
 	for line in [["1", "Tap LEFT, RIGHT, LEFT, RIGHT to run.", Color("9fd3ff")],
 			["2", "At a hurdle, press BOTH buttons at the same time to JUMP!", UI.GOLD],
-			["3", "Tap just one foot at a hurdle and you TRIP. Ouch, lost time!", Color("ffb3b5")]]:
+			["3", "Tap just one foot at a hurdle and you TRIP and stay STUCK until you press both!", Color("ffb3b5")]]:
 		var r := HBoxContainer.new()
 		r.add_theme_constant_override("separation", 14)
 		var num := UI.panel(line[2], 999, 4, 4)
@@ -810,7 +812,8 @@ func _reset_player(p: Player) -> void:
 	p.finish_time = 0.0
 	p.last_step_ms = 0
 	p.trips = 0
-	p.stun_until_ms = 0
+	p.last_trip_ms = 0
+	p.last_trip_step = -1
 	p.practiced = false
 	p.runner.set_place(0)
 
@@ -1085,6 +1088,7 @@ func _on_player_joined(pid: String, p_name: String, _rejoin: bool) -> void:
 	var p: Player = players.get(pid)
 	if p:
 		p.connected = true
+		p.last_seq = 0   # a reconnected phone starts numbering its taps again
 		p.runner.set_connected(true)
 		if phase == Phase.LOBBY:
 			_refresh_lobby()
@@ -1120,6 +1124,10 @@ func _on_player_message(pid: String, data: Dictionary) -> void:
 	var p: Player = players.get(pid)
 	if p == null:
 		return
+	# Every tap carries a number; we echo the last one back so the phone can line its
+	# step count up with ours exactly (and never drift ahead of the big screen).
+	if data.has("n"):
+		p.last_seq = maxi(p.last_seq, int(data.get("n", 0)))
 	match str(data.get("k", "")):
 		"step":
 			if not _try_step(p, str(data.get("f", ""))):
@@ -1141,10 +1149,8 @@ func _try_step(p: Player, foot: String) -> bool:
 	if foot != "L" and foot != "R":
 		return false
 	var now := Time.get_ticks_msec()
-	if now < p.stun_until_ms:
-		return false
 	if _at_hurdle(p):
-		_trip(p, now)   # one foot at a hurdle: stumble
+		_trip(p, now)   # one foot at a hurdle: stumble, stay stuck until BOTH are pressed
 		return false
 	if foot == p.last_foot:
 		return false
@@ -1169,8 +1175,6 @@ func _try_jump(p: Player) -> bool:
 	if phase != Phase.RACING or not p.in_race or p.finished or not _at_hurdle(p):
 		return false
 	var now := Time.get_ticks_msec()
-	if now < p.stun_until_ms:
-		return false
 	p.steps += 1
 	p.last_foot = ""        # either foot may go next
 	p.last_step_ms = now
@@ -1186,8 +1190,12 @@ func _try_jump(p: Player) -> bool:
 
 
 func _trip(p: Player, now: int) -> void:
-	p.trips += 1
-	p.stun_until_ms = now + TRIP_MS
+	if p.last_trip_step != p.steps:
+		p.last_trip_step = p.steps
+		p.trips += 1
+	if now - p.last_trip_ms < TRIP_FX_MS:
+		return
+	p.last_trip_ms = now
 	p.runner.trip()
 	var i := hurdles.find(p.steps)
 	if i >= 0 and i < p.hurdle_nodes.size():
@@ -1319,6 +1327,7 @@ func _state_for(p: Player) -> Dictionary:
 		"mode": race_mode,
 		"hurdles": hurdles,
 		"trips": p.trips,
+		"ack": p.last_seq,
 		"practiced": p.practiced,
 	}
 
