@@ -18,6 +18,7 @@ var relay_url := ""
 var room := ""
 var join_url := ""
 var state := "offline"
+var ever_online := false          # false until the first room arrives (server may still be waking)
 
 var _secret := ""
 var _ws: WebSocketPeer = null
@@ -76,7 +77,10 @@ func _open() -> void:
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = 256 * 1024
 	_ws.outbound_buffer_size = 256 * 1024
+	# A free Render server can take ~1 minute to wake up; the WebSocket just waits for it,
+	# and _wake_server() pokes it over plain HTTP at the same time.
 	_was_open = false
+	_wake_server()
 	var err := _ws.connect_to_url(relay_url)
 	if err != OK:
 		_ws = null
@@ -84,6 +88,18 @@ func _open() -> void:
 		_schedule_retry()
 		return
 	_set_state("connecting", relay_url)
+
+
+## Plain web request to /health: wakes a sleeping hosted relay while the WebSocket waits.
+func _wake_server() -> void:
+	if relay_url.find("localhost") != -1 or relay_url.find("127.0.0.1") != -1:
+		return
+	var req := HTTPRequest.new()
+	req.timeout = 90.0
+	add_child(req)
+	req.request_completed.connect(func(_a, _b, _c, _d) -> void: req.queue_free())
+	if req.request(http_base() + "/health") != OK:
+		req.queue_free()
 
 
 func _schedule_retry() -> void:
@@ -114,7 +130,7 @@ func _process(delta: float) -> void:
 			if code == 4000:
 				_set_state("offline", "This room was opened on another screen.")
 				return  # someone else took over the room; don't fight over it
-			_set_state("offline", "Lost connection to %s" % relay_url)
+			_set_state("offline", ("Lost connection to %s" if ever_online else "Still waking up %s") % relay_url)
 			_schedule_retry()
 
 
@@ -136,6 +152,7 @@ func _handle(text: String) -> void:
 		"room":
 			room = str(msg.room)
 			_secret = str(msg.secret)
+			ever_online = true
 			join_url = str(msg.join_url)
 			_set_state("online", room)
 			room_ready.emit(room, join_url)

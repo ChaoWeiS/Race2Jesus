@@ -171,7 +171,9 @@ func _default_relay_url() -> String:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) == OK:
 		var saved := str(cfg.get_value("net", "relay_url", ""))
-		if saved != "":
+		# A "localhost" relay only makes sense on the computer running it, not on the public web page.
+		var on_public_web := OS.has_feature("web") and str(JavaScriptBridge.eval("location.hostname", true)) not in ["localhost", "127.0.0.1"]
+		if saved != "" and not (on_public_web and saved.find("localhost") != -1):
 			return saved
 	return str(ProjectSettings.get_setting("race2jesus/relay_url", "ws://localhost:8080"))
 
@@ -505,7 +507,7 @@ func _build_connect_card(root: Control) -> void:
 	var b := UI.button("CONNECT", UI.GOLD, 30)
 	b.pressed.connect(_connect_pressed)
 	row.add_child(b)
-	var help := UI.label("Running it at church? Start the relay on this computer (cd relay, then npm start)\nand use ws://localhost:8080. Online: use your hosted relay, e.g. wss://your-relay.onrender.com",
+	var help := UI.label("Normally you don't need to touch this: it uses the online game server.\nNo internet at church? Start the relay on this computer (cd relay, then npm start) and use ws://localhost:8080.",
 		20, Color(UI.INK, 0.75), false)
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.custom_minimum_size.x = 740
@@ -1044,16 +1046,25 @@ func _relayout() -> void:
 # ============================================================ messages ===
 
 func _on_net_status(state: String, detail: String) -> void:
+	var hosted := Net.relay_url.find("localhost") == -1 and Net.relay_url.find("127.0.0.1") == -1
 	match state:
 		"connecting":
-			connect_status.text = "Connecting to %s…" % detail
+			if Net.ever_online:
+				connect_status.text = "Reconnecting…"
+			elif hosted:
+				connect_status.text = "Creating a new game…\n(The free game server may need up to a minute to wake up the first time.)"
+			else:
+				connect_status.text = "Connecting to %s…" % detail
 		"offline":
-			connect_status.text = "%s\nRetrying… (is the relay running?)" % detail
+			if hosted:
+				connect_status.text = "Still waking up the game server… hang on, retrying."
+			else:
+				connect_status.text = "Can't reach %s.\nIs the relay running? (cd relay, then npm start)" % detail
 		"online":
 			connect_status.text = "Connected!"
 	offline_banner.visible = state != "online" and phase != Phase.CONNECTING
 	if state != "online":
-		url_label.text = "reconnecting…"
+		url_label.text = "reconnecting…" if Net.ever_online else "creating a new game…"
 
 
 func _on_room_ready(room: String, join_url: String) -> void:

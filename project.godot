@@ -33,7 +33,7 @@ window/stretch/aspect="keep"
 
 [race2jesus]
 
-relay_url="ws://localhost:8080"
+relay_url="wss://race2jesus-relay.onrender.com"
 
 [rendering]
 

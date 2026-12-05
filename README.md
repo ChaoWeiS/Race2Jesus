@@ -45,8 +45,9 @@ Phones and the computer must be on the **same Wi-Fi**.
    ```
    It prints the address phones will use, e.g. `http://192.168.1.20:8080/`.
 3. Start the big screen. Pick one:
-   * **Godot editor**: open this folder in Godot 4.5 and press Play (F5). It connects to
-     `ws://localhost:8080` by default.
+   * **Godot editor**: open this folder in Godot 4.5 and press Play (F5). It uses the online
+     relay by default: type `ws://localhost:8080` in the connect box (remembered), or set
+     `race2jesus/relay_url` in Project Settings.
    * **Download a build**: open the latest
      [Build game run](../../actions/workflows/build.yml) → *Artifacts* → `Race2Jesus-macOS` or
      `Race2Jesus-Windows`. (The Mac app is not notarised: right-click → Open the first time.)
@@ -63,9 +64,10 @@ guest networks). Use a phone hotspot or a different network, or use the online s
    pick this repo. `render.yaml` sets it up. You get an address like
    `https://race2jesus-relay.onrender.com`.
    (The free plan sleeps when unused. The first connection can take ~50 seconds to wake it.)
-2. **Open the big screen** from GitHub Pages:
-   `https://chaoweis.github.io/Race2Jesus/?relay=wss://race2jesus-relay.onrender.com`
-   (Or type the relay address into the connect box; it is remembered.)
+2. **Open the big screen**: https://chaoweis.github.io/Race2Jesus/
+   It uses `wss://race2jesus-relay.onrender.com` by default (set in `project.godot` →
+   `race2jesus/relay_url`) and creates a new game with a QR code straight away. Another relay:
+   add `?relay=wss://...` to the link, or type it into the connect box.
 3. Phones scan the QR code as usual.
 
 GitHub Pages is updated automatically by `.github/workflows/build.yml` on every push to `main`.
