@@ -3,7 +3,7 @@ extends Node2D
 ## phones only send footsteps (through the relay, see net.gd).
 ##
 ## Modes: SPRINT (tap left, right) and HURDLES (same, but press BOTH buttons to jump each hurdle).
-## Keys: Enter = start / play again, F11 = full screen, B = add a test bot.
+## Keys: Enter = start / play again, F11 = full screen, B = add a test bot, M = switch mode.
 ## Command line (after --): --relay=ws://host:port  --autostart=N  --quit-after-race
 
 enum Phase { CONNECTING, LOBBY, HOWTO, COUNTDOWN, RACING, FINISHED }
@@ -17,7 +17,8 @@ const COLORS := ["ff5a5f", "ffb627", "4d96ff", "6bd968", "9b5de5", "f15bb5", "2e
 	"ffafcc", "b5e48c", "f4a261", "90e0ef", "cdb4db", "ffd166", "ef476f", "118ab2"]
 const TRACK_LENGTHS := [["SHORT", 30], ["NORMAL", 50], ["LONG", 80]]
 const MIN_PLAYERS := 2
-const MIN_STEP_MS := 45          # faster than ~22 steps a second is a stuck finger or a cheat
+const MAX_STEPS_PER_SEC := 20.0  # sustained tapping faster than this is a cheat or a stuck finger…
+const STEP_BURST := 8.0          # …but taps that arrive bunched up (slow frame, Wi-Fi hiccup) still count
 const LOBBY_DROP_GRACE := 20.0   # seconds an offline player keeps their spot in the lobby
 const SETTINGS_PATH := "user://settings.cfg"
 const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"]]
@@ -43,6 +44,7 @@ class Player:
 	var bot_rate := 6.0
 	var bot_timer := 0.0
 	var last_step_ms := 0
+	var step_tokens := STEP_BURST    # token bucket for the tapping speed limit
 	var trips := 0                  # hurdles this runner tripped at (each counted once)
 	var last_trip_ms := 0
 	var last_trip_step := -1
@@ -113,6 +115,7 @@ var relay_edit: LineEdit
 var connect_status: Label
 var offline_banner: Label
 
+var _web_play_base := ""   # GitHub Pages: phones open <this>?room=…&relay=… (served next to the big screen)
 var _sfx := {}
 var _step_players: Array[AudioStreamPlayer] = []
 
@@ -136,6 +139,8 @@ func _ready() -> void:
 	Net.player_message.connect(_on_player_message)
 
 	_set_phase(Phase.CONNECTING)
+	_web_play_base = _detect_web_play_base()
+	Net.use_relay_qr = _web_play_base == ""
 	var url := _default_relay_url()
 	relay_edit.text = url
 	Net.connect_to_relay(url)
@@ -178,6 +183,40 @@ func _default_relay_url() -> String:
 		if saved != "" and not (on_public_web and saved.find("localhost") != -1):
 			return saved
 	return str(ProjectSettings.get_setting("race2jesus/relay_url", "ws://localhost:8080"))
+
+
+## On the public web page the phone controller sits next to the game, in play/.
+## Using it means phones always get the newest controller, whatever version the relay runs.
+func _detect_web_play_base() -> String:
+	if not OS.has_feature("web"):
+		return ""
+	var base = JavaScriptBridge.eval("""(function(){
+		if (location.pathname.startsWith('/host') || typeof qrcode === 'undefined') return '';
+		return location.origin + location.pathname.replace(/[^\\/]*$/, '') + 'play/';
+	})()""", true)
+	return base if base is String else ""
+
+
+## Draws a QR code with the qrcode.js library loaded in the web page.
+func _make_qr_texture(text: String) -> Texture2D:
+	var js := """(function(t){ var q = qrcode(0, 'M'); q.addData(t); q.make();
+		var n = q.getModuleCount(), s = ''; for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) s += q.isDark(r, c) ? '1' : '0';
+		return n + ':' + s; })(%s)""" % JSON.stringify(text)
+	var res = JavaScriptBridge.eval(js, true)
+	if not (res is String) or res.find(":") == -1:
+		return null
+	var n := int(res.get_slice(":", 0))
+	var bits: String = res.get_slice(":", 1)
+	var scale := 8
+	var border := 2
+	var size := (n + border * 2) * scale
+	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
+	img.fill(Color.WHITE)
+	for r in n:
+		for c in n:
+			if bits[r * n + c] == "1":
+				img.fill_rect(Rect2i((c + border) * scale, (r + border) * scale, scale, scale), Color.BLACK)
+	return ImageTexture.create_from_image(img)
 
 
 func _save_relay_url(url: String) -> void:
@@ -811,6 +850,7 @@ func _reset_player(p: Player) -> void:
 	p.place = 0
 	p.finish_time = 0.0
 	p.last_step_ms = 0
+	p.step_tokens = STEP_BURST
 	p.trips = 0
 	p.last_trip_ms = 0
 	p.last_trip_step = -1
@@ -922,6 +962,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_fullscreen()
 			KEY_B:
 				_add_bot()
+			KEY_M:
+				if phase == Phase.LOBBY:
+					_set_mode("hurdles" if race_mode == "sprint" else "sprint")
 
 
 # ============================================================= players ===
@@ -1071,9 +1114,16 @@ func _on_net_status(state: String, detail: String) -> void:
 
 
 func _on_room_ready(room: String, join_url: String) -> void:
+	if _web_play_base != "":
+		join_url = "%s?room=%s&relay=%s" % [_web_play_base, room, Net.relay_url.uri_encode()]
+		var tex := _make_qr_texture(join_url)
+		if tex:
+			qr_rect.texture = tex
 	print("ROOM %s %s" % [room, join_url])
 	code_label.text = room
 	var short := join_url.replace("https://", "").replace("http://", "")
+	if _web_play_base != "":
+		short = _web_play_base.replace("https://", "").replace("http://", "")   # + the code underneath
 	url_label.text = short
 	lobby_url.text = short
 	lobby_code.text = "CODE: %s" % room
@@ -1154,8 +1204,10 @@ func _try_step(p: Player, foot: String) -> bool:
 		return false
 	if foot == p.last_foot:
 		return false
-	if now - p.last_step_ms < MIN_STEP_MS:
+	p.step_tokens = minf(STEP_BURST, p.step_tokens + float(now - p.last_step_ms) / 1000.0 * MAX_STEPS_PER_SEC)
+	if p.step_tokens < 1.0:
 		return false
+	p.step_tokens -= 1.0
 	p.last_step_ms = now
 	p.last_foot = foot
 	p.steps += 1

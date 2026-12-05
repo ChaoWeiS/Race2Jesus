@@ -151,9 +151,13 @@ input:focus { outline: 4px solid var(--gold); }
 .practice-msg.good { color: var(--gold); animation: pop 0.6s ease-out; }
 .pedals.practice { flex: 1; max-height: 260px; }
 .pedals.practice .pedal { border-radius: 36px; font-size: 24px; }
-.pedal.jump { background: var(--gold) !important; animation: glow 0.6s ease-in-out infinite alternate; }
+/* hurdle: BOTH feet light up gold and glow until you jump */
+.pedal.jump, .pedal.jump:not(.active) { background: var(--gold) !important; color: var(--ink) !important; opacity: 1 !important;
+  animation: glow 0.5s ease-in-out infinite alternate; }
+.pedal.jump .foot { opacity: 1 !important; }
+.pedal.jump.shake { animation: shake 0.3s; border-color: var(--red); }
 @keyframes glow { to { box-shadow: 0 12px 0 var(--ink), 0 0 0 8px rgba(255,201,60,0.55); } }
-.jump-banner, .trip-banner {
+.jump-banner, .trip-banner { text-align: center;
   font-family: var(--display); font-size: clamp(28px, 9vw, 40px); padding: 6px 22px; border-radius: 999px;
   border: 4px solid var(--ink); box-shadow: 0 6px 0 var(--ink);
 }

@@ -18,7 +18,8 @@ var relay_url := ""
 var room := ""
 var join_url := ""
 var state := "offline"
-var ever_online := false          # false until the first room arrives (server may still be waking)
+var ever_online := false
+var use_relay_qr := true          # false when the big screen makes its own QR (GitHub Pages)          # false until the first room arrives (server may still be waking)
 
 var _secret := ""
 var _ws: WebSocketPeer = null
@@ -156,8 +157,9 @@ func _handle(text: String) -> void:
 			join_url = str(msg.join_url)
 			_set_state("online", room)
 			room_ready.emit(room, join_url)
-			_http.cancel_request()
-			_http.request(http_base() + str(msg.qr_path))
+			if use_relay_qr:
+				_http.cancel_request()
+				_http.request(http_base() + str(msg.qr_path))
 			# After a reconnect the relay tells us who is in the room right now.
 			for p in msg.get("players", []):
 				player_joined.emit(str(p.pid), str(p.name), true)

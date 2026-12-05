@@ -1,5 +1,5 @@
 # Builds the big-screen game with Godot on every push to main:
-#   * Web version  -> published to GitHub Pages
+#   * Web version  -> published to GitHub Pages (big screen at /, phone controller at /play/)
 #   * Windows .exe and macOS .app -> downloadable from the run's "Artifacts"
 name: Build game
 
@@ -55,6 +55,8 @@ jobs:
           mkdir -p build/web build/windows build/macos && touch build/.gdignore
           $GODOT --headless --import || true
           $GODOT --headless --export-release "Web" build/web/index.html
+          # The phone controller lives next to the big screen on GitHub Pages (…/play/)
+          cp -r relay/public build/web/play
           $GODOT --headless --export-release "Windows" build/windows/Race2Jesus.exe
           $GODOT --headless --export-release "macOS" build/macos/Race2Jesus.zip
           ls -la build/*

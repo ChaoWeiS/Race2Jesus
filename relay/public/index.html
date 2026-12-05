@@ -70,16 +70,16 @@
       <div class="progress-text"><span id="steps">0</span> / <span id="track">50</span> steps</div>
       <div class="progress" id="progress"><div id="progress-fill" class="progress-fill"></div></div>
     </div>
-    <div id="jump-banner" class="jump-banner hidden">JUMP! Press BOTH!</div>
-    <div id="trip-banner" class="trip-banner hidden">STUCK! Press BOTH!</div>
+    <div id="jump-banner" class="jump-banner hidden">HURDLE! Press BOTH to JUMP!</div>
+    <div id="trip-banner" class="trip-banner hidden">STUCK! Press BOTH together!</div>
     <div class="pedals">
       <button id="pedal-L" class="pedal pedal-left active" data-foot="L" aria-label="Left foot">
         <svg viewBox="0 0 64 100" class="foot flip"><use href="#foot-shape"/></svg>
-        <span>LEFT</span>
+        <span class="lbl">LEFT</span>
       </button>
       <button id="pedal-R" class="pedal pedal-right" data-foot="R" aria-label="Right foot">
         <svg viewBox="0 0 64 100" class="foot"><use href="#foot-shape"/></svg>
-        <span>RIGHT</span>
+        <span class="lbl">RIGHT</span>
       </button>
     </div>
   </section>
@@ -103,14 +103,15 @@
 
   <svg width="0" height="0" style="position:absolute">
     <defs>
-      <!-- right footprint (big toe on the left); the left pedal mirrors it -->
+      <!-- RIGHT footprint seen from above: big toe on the inside (left), arch curving in on the
+           inside, rounded heel. The LEFT pedal shows it mirrored. -->
       <g id="foot-shape">
-        <path d="M34 98c-14 0-22-10-21-26 1-12 4-20 3-30-1-9 5-16 15-16s17 8 17 20c0 9-3 15-3 25 0 15-1 27-11 27z"/>
-        <ellipse cx="13" cy="18" rx="6" ry="8"/>
-        <ellipse cx="24" cy="10" rx="5" ry="6.5"/>
-        <ellipse cx="34" cy="7" rx="4.5" ry="5.5"/>
-        <ellipse cx="43" cy="9" rx="4" ry="5"/>
-        <ellipse cx="50" cy="15" rx="3.5" ry="4.5"/>
+        <path d="M33 97C44 97 51 88 51 75C51 63 55 51 53 41C51 31 43 27 33 28C22 29 14 33 15 42C16 51 24 57 24 66C24 74 18 80 19 88C20 94 26 97 33 97Z"/>
+        <ellipse cx="17" cy="16" rx="7.5" ry="9.5"/>
+        <ellipse cx="30" cy="11" rx="5.2" ry="6.4"/>
+        <ellipse cx="40" cy="12.5" rx="4.4" ry="5.4"/>
+        <ellipse cx="48" cy="17.5" rx="3.8" ry="4.6"/>
+        <ellipse cx="54" cy="25" rx="3.3" ry="4"/>
       </g>
     </defs>
   </svg>

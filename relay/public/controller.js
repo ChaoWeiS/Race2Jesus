@@ -58,9 +58,11 @@
     $("msg-btn").classList.toggle("hidden", !withButton);
     show("msg");
   }
+  const DEFAULT_RELAY = "wss://race2jesus-relay.onrender.com";
   function wsUrl() {
     const relay = params.get("relay");
     if (relay) return relay;
+    if (location.hostname.endsWith("github.io")) return DEFAULT_RELAY;  // page on GitHub Pages
     return (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
   }
 
@@ -272,6 +274,8 @@
     $("pedal-R").classList.toggle("active", jump || nextFoot === "R");
     $("pedal-L").classList.toggle("jump", jump);
     $("pedal-R").classList.toggle("jump", jump);
+    $("pedal-L").querySelector(".lbl").textContent = jump ? "JUMP!" : "LEFT";
+    $("pedal-R").querySelector(".lbl").textContent = jump ? "JUMP!" : "RIGHT";
     if (!jump) $("trip-banner").classList.add("hidden");
     $("jump-banner").classList.toggle("hidden", !jump || !$("trip-banner").classList.contains("hidden"));
   }

@@ -30,7 +30,9 @@ The big screen runs the race rules itself, so nothing waits on a database.
   the QR code. It doesn't know the game rules.
 * **Godot project (repo root)**: the big screen. It is the referee: it checks feet alternate,
   ignores taps faster than ~22 a second, gives places and decides when the race ends.
-* **Phones** open a web page. Nothing to install.
+* **Phones** open a web page. Nothing to install. When the big screen runs from GitHub Pages,
+  the phone page is served from there too (`…/Race2Jesus/play/`), so phones always get the newest
+  version even if the hosted relay hasn't redeployed. The QR code is drawn in the browser.
 
 ## Run it at church (one computer, no internet needed)
 
@@ -87,7 +89,7 @@ GitHub Pages is updated automatically by `.github/workflows/build.yml` on every 
 
 | Where | What |
 |---|---|
-| Big screen | Choose **SPRINT / HURDLES**. **START RACE** / Enter starts the 3-2-1 countdown (hurdles: shows the instructions first). **PLAY AGAIN** / Enter after the race. Click **X** next to a name to remove someone. Choose **SHORT / NORMAL / LONG** race. **+ TEST BOT** (or B) adds a computer runner so you can try it alone. F11 = full screen. |
+| Big screen | Choose **SPRINT / HURDLES** (or press M). **START RACE** / Enter starts the 3-2-1 countdown (hurdles: shows the instructions first). **PLAY AGAIN** / Enter after the race. Click **X** next to a name to remove someone. Choose **SHORT / NORMAL / LONG** race. **+ TEST BOT** (or B) adds a computer runner so you can try it alone. F11 = full screen. |
 | Phone | Tap the lit-up foot. Wrong foot = buzz and no step. Hurdles: press both when it says JUMP! Steps vibrate and make a sound. **LEAVE GAME** after a race removes you. |
 
 * People who join during a race wait at the start (**NEXT RACE**) and run in the next one.
@@ -99,6 +101,8 @@ GitHub Pages is updated automatically by `.github/workflows/build.yml` on every 
 ## Working on the game
 
 * Godot **4.5** (GL Compatibility renderer, 1920×1080, 16:9).
+* Anti-cheat: feet must alternate, and taps are limited to 20 a second on average (short
+  bursts allowed, so taps that arrive bunched up on a slow frame or Wi-Fi hiccup still count).
 * `scripts/main.gd`: game flow (lobby → countdown → racing → finished), rules, UI.
 * `scripts/net.gd`: relay connection (autoload `Net`).
 * `scripts/hurdle.gd`, `scripts/howto_demo.gd`: hurdles and the instructions animation.
