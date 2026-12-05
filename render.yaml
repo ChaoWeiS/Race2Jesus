@@ -1,0 +1,12 @@
+# One-click hosting for the relay on Render (free plan).
+# Render dashboard -> New -> Blueprint -> pick this repo.
+services:
+  - type: web
+    name: race2jesus-relay
+    runtime: node
+    plan: free
+    rootDir: relay
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true

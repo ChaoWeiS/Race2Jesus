@@ -1,0 +1,137 @@
+@font-face { font-family: "Lilita One"; src: url("fonts/LilitaOne-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Nunito"; src: url("fonts/Nunito.ttf") format("truetype"); font-weight: 200 1000; font-display: swap; }
+
+:root {
+  --sky: #4cb3f5;
+  --sky-deep: #2a8fd6;
+  --grass: #5cc24a;
+  --grass-deep: #3b9a2e;
+  --gold: #ffc93c;
+  --gold-deep: #d99a00;
+  --ink: #1f2a44;
+  --red: #ff5a5f;
+  --red-deep: #c4343a;
+  --cream: #fff8e7;
+  --player: #ffc93c;
+  --display: "Lilita One", "Arial Black", system-ui, sans-serif;
+  --body: "Nunito", ui-rounded, system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: var(--body);
+  color: var(--ink);
+  background: linear-gradient(180deg, var(--sky) 0%, #8fd3ff 55%, var(--grass) 55%, var(--grass-deep) 100%);
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hidden { display: none !important; }
+
+.screen {
+  position: fixed; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 18px;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  text-align: center;
+}
+
+.banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+  background: var(--ink); color: #fff; font-weight: 800; padding: 8px;
+  text-align: center; font-size: 15px;
+}
+
+.logo h1 {
+  font-family: var(--display); font-size: clamp(48px, 14vw, 72px); margin: 0; color: var(--gold);
+  -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; letter-spacing: 2px;
+  text-shadow: 0 6px 0 var(--ink);
+}
+.logo p { margin: 4px 0 0; font-weight: 900; letter-spacing: 4px; color: #fff; text-shadow: 0 2px 0 var(--ink); }
+
+.card {
+  width: min(420px, 100%);
+  background: var(--cream); border: 4px solid var(--ink); border-radius: 28px;
+  box-shadow: 0 8px 0 var(--ink); padding: 22px 20px;
+  display: flex; flex-direction: column; gap: 8px; text-align: left;
+}
+label { font-weight: 900; font-size: 15px; margin-top: 6px; }
+input {
+  font: inherit; font-size: 20px; font-weight: 800; padding: 14px 16px;
+  border: 3px solid var(--ink); border-radius: 16px; background: #fff; color: var(--ink); width: 100%;
+  user-select: text; -webkit-user-select: text;
+}
+input:focus { outline: 4px solid var(--gold); }
+.code-input { text-transform: uppercase; text-align: center; letter-spacing: 0.4em; font-family: var(--display); font-size: 30px; }
+.error { background: var(--red); color: #fff; font-weight: 800; border-radius: 12px; padding: 10px 12px; }
+
+.btn {
+  font-family: var(--display); font-size: 26px; letter-spacing: 1px;
+  border: 4px solid var(--ink); border-radius: 999px; padding: 14px 28px; margin-top: 12px;
+  color: var(--ink); cursor: pointer; box-shadow: 0 7px 0 var(--ink);
+  transition: transform 60ms, box-shadow 60ms;
+}
+.btn:active { transform: translateY(6px); box-shadow: 0 1px 0 var(--ink); }
+.btn:disabled { opacity: 0.6; }
+.btn-gold { background: var(--gold); }
+.btn-red { background: var(--red); color: #fff; }
+
+.title { font-family: var(--display); font-size: clamp(40px, 12vw, 60px); margin: 0; color: #fff;
+  -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 0 5px 0 var(--ink); }
+.gold-text { color: var(--gold); }
+.sub { font-size: 20px; font-weight: 900; margin: 0; color: var(--ink); background: rgba(255,255,255,0.75); padding: 6px 14px; border-radius: 999px; }
+.foot-note { font-weight: 800; color: #fff; text-shadow: 0 2px 0 var(--ink); margin-top: 24px; }
+.big-emoji { font-size: 84px; line-height: 1; filter: drop-shadow(0 6px 0 rgba(31,42,68,0.35)); }
+.bounce { animation: bounce 0.9s ease-in-out infinite; }
+@keyframes bounce { 50% { transform: translateY(-14px); } }
+
+.badge {
+  font-family: var(--display); font-size: 32px; padding: 12px 32px; border-radius: 999px;
+  border: 4px solid var(--ink); box-shadow: 0 7px 0 var(--ink); background: var(--player); color: var(--ink);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.badge-gold { background: var(--gold); }
+
+.count {
+  font-family: var(--display); font-size: 42vmin; line-height: 1; color: var(--gold);
+  -webkit-text-stroke: 8px var(--ink); paint-order: stroke fill; text-shadow: 0 12px 0 var(--ink);
+}
+.count.pop { animation: pop 0.9s ease-out; }
+.count.go { color: var(--grass); font-size: 34vmin; }
+@keyframes pop { 0% { transform: scale(1.6); opacity: 0; } 25% { transform: scale(1); opacity: 1; } 100% { transform: scale(0.9); } }
+
+/* ---- racing ---- */
+.race { justify-content: flex-start; gap: 14px; }
+.race-head { width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 8px; }
+.race-name { font-family: var(--display); font-size: 26px; color: #fff; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; }
+.progress-text { font-weight: 900; font-size: 18px; }
+.progress { height: 26px; border: 4px solid var(--ink); border-radius: 999px; background: #fff; overflow: hidden; }
+.progress-fill { height: 100%; width: 0%; background: var(--player); transition: width 90ms linear; }
+
+.pedals { flex: 1; width: 100%; display: flex; gap: 16px; align-items: stretch; padding-bottom: 8px; }
+.pedal {
+  flex: 1; border: 5px solid var(--ink); border-radius: 48px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  font-family: var(--display); font-size: clamp(22px, 7vw, 34px); color: var(--ink);
+  background: #e9eef5; box-shadow: 0 12px 0 var(--ink);
+  touch-action: none; cursor: pointer;
+  transition: transform 50ms, box-shadow 50ms, background 120ms, opacity 120ms;
+}
+.pedal .foot { width: 46%; max-width: 140px; fill: var(--ink); opacity: 0.35; pointer-events: none; }
+.pedal .foot.flip { transform: scaleX(-1); }
+.pedal span { pointer-events: none; }
+.pedal.active { background: var(--player); }
+.pedal.active .foot { opacity: 1; }
+.pedal:not(.active) { background: #dfe6ef; color: rgba(31,42,68,0.55); }
+.pedal.pressed { transform: translateY(10px); box-shadow: 0 2px 0 var(--ink); }
+.pedal.shake { animation: shake 0.3s; background: var(--red); }
+@keyframes shake { 20%, 60% { transform: translateX(-10px); } 40%, 80% { transform: translateX(10px); } }
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .race-head { flex-direction: row; align-items: center; max-width: none; }
+  .progress { flex: 1; }
+}

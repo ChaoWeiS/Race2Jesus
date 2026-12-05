@@ -1,0 +1,1070 @@
+extends Node2D
+## Jesus Run – the big screen. This is the referee: it owns the race, and the
+## phones only send footsteps (through the relay, see net.gd).
+##
+## Keys: Enter = start / play again, F11 = full screen, B = add a test bot.
+## Command line (after --): --relay=ws://host:port  --autostart=N  --quit-after-race
+
+enum Phase { CONNECTING, LOBBY, COUNTDOWN, RACING, FINISHED }
+
+const PHASE_NAMES := {
+	Phase.CONNECTING: "lobby", Phase.LOBBY: "lobby", Phase.COUNTDOWN: "countdown",
+	Phase.RACING: "racing", Phase.FINISHED: "finished",
+}
+const COLORS := ["ff5a5f", "ffb627", "4d96ff", "6bd968", "9b5de5", "f15bb5", "2ec4b6", "ffe14d",
+	"00bbf9", "a3e635", "ff8fab", "c77dff", "fb8500", "06d6a0", "e63946", "8ecae6",
+	"ffafcc", "b5e48c", "f4a261", "90e0ef", "cdb4db", "ffd166", "ef476f", "118ab2"]
+const TRACK_LENGTHS := [["SHORT", 30], ["NORMAL", 50], ["LONG", 80]]
+const MIN_PLAYERS := 2
+const MIN_STEP_MS := 45          # faster than ~22 steps a second is a stuck finger or a cheat
+const LOBBY_DROP_GRACE := 20.0   # seconds an offline player keeps their spot in the lobby
+const SETTINGS_PATH := "user://settings.cfg"
+
+
+class Player:
+	var pid := ""
+	var name := ""
+	var color := Color.WHITE
+	var order := 0
+	var steps := 0
+	var last_foot := ""
+	var finished := false
+	var place := 0
+	var finish_time := 0.0
+	var in_race := false
+	var connected := true
+	var dropped_at := 0.0
+	var is_bot := false
+	var bot_rate := 6.0
+	var bot_timer := 0.0
+	var last_step_ms := 0
+	var runner: Runner
+
+
+var phase := Phase.CONNECTING
+var players := {}                 # pid -> Player
+var track_length := 50
+var countdown_n := 3
+var countdown_t := 0.0
+var race_time := 0.0
+var finish_count := 0
+var end_timer := -1.0
+var _join_counter := 0
+var _bot_counter := 0
+var _hug_queue: Array[Player] = []
+var _hug_busy := false
+var _standings_dirty := true
+var _standings_t := 0.0
+var _clock := 0.0
+
+# command-line test options
+var _autostart := 0
+var _quit_after_race := false
+var _shot_dir := ""      # dev: save a screenshot every 0.5 s into this folder
+var _shot_t := 0.0
+var _shot_n := 0
+
+# world
+var background: Node2D
+var track: Node2D
+var jesus: JesusFigure
+var audience: Node2D
+var fx: FX
+
+# UI
+var ui: CanvasLayer
+var standings: HBoxContainer
+var code_label: Label
+var url_label: Label
+var lobby_card: Control
+var qr_rect: TextureRect
+var qr_hint: Label
+var lobby_code: Label
+var lobby_url: Label
+var roster: GridContainer
+var roster_title: Label
+var start_btn: Button
+var start_note: Label
+var length_btns: Array[Button] = []
+var big_label: Label
+var results_card: Control
+var results_grid: GridContainer
+var connect_card: Control
+var relay_edit: LineEdit
+var connect_status: Label
+var offline_banner: Label
+
+var _sfx := {}
+var _step_players: Array[AudioStreamPlayer] = []
+
+
+# =============================================================== setup ===
+
+func _ready() -> void:
+	UI.init_fonts()
+	randomize()
+	_parse_args()
+	_build_world()
+	_build_ui()
+	_load_sfx()
+
+	Net.status_changed.connect(_on_net_status)
+	Net.room_ready.connect(_on_room_ready)
+	Net.qr_ready.connect(func(tex: Texture2D) -> void: qr_rect.texture = tex)
+	Net.player_joined.connect(_on_player_joined)
+	Net.player_dropped.connect(_on_player_dropped)
+	Net.player_quit.connect(_on_player_quit)
+	Net.player_message.connect(_on_player_message)
+
+	_set_phase(Phase.CONNECTING)
+	var url := _default_relay_url()
+	relay_edit.text = url
+	Net.connect_to_relay(url)
+
+
+func _parse_args() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--autostart="):
+			_autostart = int(a.get_slice("=", 1))
+		elif a.begins_with("--shot-dir="):
+			_shot_dir = a.get_slice("=", 1)
+		elif a == "--quit-after-race":
+			_quit_after_race = true
+		elif a.begins_with("--track="):
+			track_length = clampi(int(a.get_slice("=", 1)), 5, 200)
+
+
+func _default_relay_url() -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--relay="):
+			return a.substr(8)
+	if OS.has_feature("web"):
+		var from_page = JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('relay') || ''", true)
+		if from_page is String and from_page != "":
+			return from_page
+		# Served by the relay itself (http://computer:8080/host)? Then the relay is right here.
+		var same_origin = JavaScriptBridge.eval(
+			"location.pathname.startsWith('/host') ? (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host : ''", true)
+		if same_origin is String and same_origin != "":
+			return same_origin
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		var saved := str(cfg.get_value("net", "relay_url", ""))
+		if saved != "":
+			return saved
+	return str(ProjectSettings.get_setting("race2jesus/relay_url", "ws://localhost:8080"))
+
+
+func _save_relay_url(url: String) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("net", "relay_url", url)
+	cfg.save(SETTINGS_PATH)
+
+
+func _build_world() -> void:
+	background = Node2D.new()
+	background.set_script(preload("res://scripts/background.gd"))
+	add_child(background)
+
+	track = Node2D.new()
+	track.y_sort_enabled = true
+	add_child(track)
+
+	jesus = JesusFigure.new()
+	jesus.home_y = (Layout.LANE_TOP + Layout.LANE_BOTTOM) * 0.5 + 30.0
+	jesus.position = Vector2(Layout.JESUS_X, jesus.home_y)
+	jesus.target_y = jesus.home_y
+	track.add_child(jesus)
+
+	audience = Node2D.new()
+	audience.set_script(preload("res://scripts/audience.gd"))
+	add_child(audience)
+
+	fx = FX.new()
+	add_child(fx)
+
+
+func _load_sfx() -> void:
+	for n in ["beep", "go", "join", "hug", "cheer", "fanfare"]:
+		var p := AudioStreamPlayer.new()
+		p.stream = load("res://assets/sfx/%s.wav" % n)
+		add_child(p)
+		_sfx[n] = p
+	_sfx["cheer"].volume_db = -4.0
+	for i in 8:
+		var p := AudioStreamPlayer.new()
+		p.stream = load("res://assets/sfx/step.wav")
+		p.volume_db = -9.0
+		add_child(p)
+		_step_players.append(p)
+
+
+func _play(n: String, pitch := 1.0) -> void:
+	var p: AudioStreamPlayer = _sfx.get(n)
+	if p:
+		p.pitch_scale = pitch
+		p.play()
+
+
+func _play_step() -> void:
+	for p in _step_players:
+		if not p.playing:
+			p.pitch_scale = randf_range(0.85, 1.25)
+			p.play()
+			return
+
+
+# ================================================================== UI ===
+
+func _build_ui() -> void:
+	ui = CanvasLayer.new()
+	add_child(ui)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(root)
+
+	_build_top_bar(root)
+	_build_lobby_card(root)
+	_build_results_card(root)
+	_build_connect_card(root)
+
+	big_label = UI.label("3", 360, UI.GOLD, true, 36)
+	big_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	big_label.size = Vector2(1200, 500)
+	big_label.position = Vector2(Layout.W * 0.5 - 600, 340)
+	big_label.pivot_offset = big_label.size * 0.5
+	big_label.label_settings.shadow_color = UI.INK
+	big_label.label_settings.shadow_offset = Vector2(0, 18)
+	big_label.label_settings.shadow_size = 1
+	big_label.visible = false
+	big_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(big_label)
+
+	offline_banner = UI.label("Reconnecting to the relay…", 30, Color.WHITE, true)
+	offline_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var sb := UI.card_style(UI.RED, 999, 4, 6)
+	sb.set_content_margin_all(12)
+	sb.content_margin_left = 30
+	sb.content_margin_right = 30
+	offline_banner.add_theme_stylebox_override("normal", sb)
+	offline_banner.position = Vector2(Layout.W * 0.5 - 260, Layout.TOP_BAR_H + 18)
+	offline_banner.size = Vector2(520, 0)
+	offline_banner.visible = false
+	root.add_child(offline_banner)
+
+
+func _build_top_bar(root: Control) -> void:
+	var bar := UI.panel(UI.CREAM, 0, 5, 8)
+	var st: StyleBoxFlat = bar.get_theme_stylebox("panel")
+	st.corner_radius_bottom_left = 36
+	st.corner_radius_bottom_right = 36
+	st.border_width_top = 0
+	st.set_content_margin_all(14)
+	st.content_margin_left = 28
+	st.content_margin_right = 28
+	st.content_margin_bottom = 20
+	bar.position = Vector2(40, 0)
+	bar.size = Vector2(Layout.W - 80, Layout.TOP_BAR_H)
+	bar.custom_minimum_size = bar.size
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(bar)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 22)
+	bar.add_child(row)
+
+	var code_box := UI.panel(UI.GOLD, 22, 4, 6)
+	code_box.get_theme_stylebox("panel").set_content_margin_all(8)
+	code_box.get_theme_stylebox("panel").content_margin_left = 20
+	code_box.get_theme_stylebox("panel").content_margin_right = 20
+	row.add_child(code_box)
+	var code_col := VBoxContainer.new()
+	code_col.add_theme_constant_override("separation", -8)
+	code_box.add_child(code_col)
+	var code_cap := UI.label("JOIN CODE", 20, UI.INK, false)
+	code_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	code_col.add_child(code_cap)
+	code_label = UI.label("····", 52, UI.INK)
+	code_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	code_col.add_child(code_label)
+
+	var url_col := VBoxContainer.new()
+	url_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	url_col.custom_minimum_size.x = 300
+	row.add_child(url_col)
+	url_col.add_child(UI.label("JESUS RUN", 40, UI.GOLD, true, 10))
+	url_label = UI.label("connecting…", 20, UI.INK, false)
+	url_label.clip_text = true
+	url_label.custom_minimum_size.x = 300
+	url_col.add_child(url_label)
+
+	var sep := ColorRect.new()
+	sep.color = Color(UI.INK, 0.2)
+	sep.custom_minimum_size = Vector2(4, 0)
+	row.add_child(sep)
+
+	standings = HBoxContainer.new()
+	standings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	standings.alignment = BoxContainer.ALIGNMENT_BEGIN
+	standings.add_theme_constant_override("separation", 12)
+	standings.clip_contents = true
+	row.add_child(standings)
+
+	var fs_btn := UI.button("FULL SCREEN", Color("9fd3ff"), 22)
+	UI.pad(fs_btn, 18)
+	fs_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fs_btn.pressed.connect(_toggle_fullscreen)
+	row.add_child(fs_btn)
+
+
+func _build_lobby_card(root: Control) -> void:
+	lobby_card = UI.panel(UI.CREAM, 40, 6, 14)
+	lobby_card.position = Vector2(390, 190)
+	lobby_card.custom_minimum_size = Vector2(1020, 0)
+	root.add_child(lobby_card)
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 36)
+	lobby_card.add_child(cols)
+
+	# --- left: how to join
+	var left := VBoxContainer.new()
+	left.alignment = BoxContainer.ALIGNMENT_CENTER
+	left.add_theme_constant_override("separation", 6)
+	cols.add_child(left)
+	var title := UI.label("SCAN TO JOIN!", 44, UI.GOLD, true, 10)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	left.add_child(title)
+	var qr_frame := UI.panel(Color.WHITE, 24, 5, 8)
+	qr_frame.get_theme_stylebox("panel").set_content_margin_all(12)
+	qr_frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	left.add_child(qr_frame)
+	qr_rect = TextureRect.new()
+	qr_rect.custom_minimum_size = Vector2(300, 300)
+	qr_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	qr_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	qr_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	qr_frame.add_child(qr_rect)
+	qr_hint = UI.label("or open this on your phone:", 22, UI.INK, false)
+	qr_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	left.add_child(qr_hint)
+	lobby_url = UI.label("", 24, Color("2a6fb0"), false)
+	lobby_url.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lobby_url.custom_minimum_size.x = 360
+	lobby_url.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	left.add_child(lobby_url)
+	lobby_code = UI.label("", 30, UI.INK, true)
+	lobby_code.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	left.add_child(lobby_code)
+
+	# --- right: who's in + start
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 14)
+	cols.add_child(right)
+	roster_title = UI.label("Waiting for runners…", 40, UI.INK)
+	right.add_child(roster_title)
+
+	var roster_scroll := ScrollContainer.new()
+	roster_scroll.custom_minimum_size = Vector2(0, 250)
+	roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(roster_scroll)
+	roster = GridContainer.new()
+	roster.columns = 2
+	roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster.add_theme_constant_override("h_separation", 12)
+	roster.add_theme_constant_override("v_separation", 10)
+	roster_scroll.add_child(roster)
+
+	var len_row := HBoxContainer.new()
+	len_row.add_theme_constant_override("separation", 10)
+	right.add_child(len_row)
+	len_row.add_child(UI.label("RACE:", 28, UI.INK))
+	for i in TRACK_LENGTHS.size():
+		var b := UI.button("%s" % TRACK_LENGTHS[i][0], Color.WHITE, 22, UI.INK)
+		b.toggle_mode = true
+		for st in ["pressed", "hover_pressed"]:
+			var sel: StyleBoxFlat = b.get_theme_stylebox(st)
+			sel.bg_color = UI.GOLD
+		UI.pad(b, 18)
+		b.pressed.connect(_set_track_length.bind(int(TRACK_LENGTHS[i][1])))
+		len_row.add_child(b)
+		length_btns.append(b)
+	var bot_btn := UI.button("+ TEST BOT", Color("e9eef5"), 20)
+	UI.pad(bot_btn, 16)
+	bot_btn.tooltip_text = "Adds a computer runner so you can try the game alone (key: B)"
+	bot_btn.pressed.connect(_add_bot)
+	len_row.add_child(bot_btn)
+	_set_track_length(track_length)
+
+	start_btn = UI.button("START RACE", UI.GOLD, 54)
+	start_btn.pressed.connect(_start_countdown)
+	right.add_child(start_btn)
+	start_note = UI.label("Need at least 2 runners to start", 24, UI.INK, false)
+	start_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	right.add_child(start_note)
+
+
+func _build_results_card(root: Control) -> void:
+	results_card = UI.panel(UI.CREAM, 40, 6, 14)
+	results_card.position = Vector2(560, 190)
+	results_card.custom_minimum_size = Vector2(800, 0)
+	root.add_child(results_card)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 16)
+	results_card.add_child(col)
+	var t := UI.label("RACE COMPLETE!", 72, UI.GOLD, true, 14)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(t)
+	results_grid = GridContainer.new()
+	results_grid.columns = 1
+	results_grid.add_theme_constant_override("h_separation", 30)
+	results_grid.add_theme_constant_override("v_separation", 6)
+	results_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(results_grid)
+	var btn := UI.button("PLAY AGAIN", UI.GOLD, 50)
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn.pressed.connect(_play_again)
+	col.add_child(btn)
+	var hint := UI.label("Runners who pressed LEAVE on their phone are removed.", 22, UI.INK, false)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(hint)
+
+
+func _build_connect_card(root: Control) -> void:
+	connect_card = UI.panel(UI.CREAM, 40, 6, 14)
+	connect_card.position = Vector2(560, 300)
+	connect_card.custom_minimum_size = Vector2(800, 0)
+	root.add_child(connect_card)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 14)
+	connect_card.add_child(col)
+	var t := UI.label("JESUS RUN", 96, UI.GOLD, true, 16)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(t)
+	connect_status = UI.label("Connecting to the relay…", 28, UI.INK, false)
+	connect_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	connect_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(connect_status)
+	col.add_child(UI.label("Relay server address", 24, UI.INK, false))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	col.add_child(row)
+	relay_edit = LineEdit.new()
+	relay_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	relay_edit.add_theme_font_override("font", UI.body_font)
+	relay_edit.add_theme_font_size_override("font_size", 28)
+	relay_edit.add_theme_color_override("font_color", UI.INK)
+	var es := UI.card_style(Color.WHITE, 18, 4, 0)
+	es.set_content_margin_all(12)
+	relay_edit.add_theme_stylebox_override("normal", es)
+	relay_edit.add_theme_stylebox_override("focus", es)
+	relay_edit.text_submitted.connect(func(_t: String) -> void: _connect_pressed())
+	row.add_child(relay_edit)
+	var b := UI.button("CONNECT", UI.GOLD, 30)
+	b.pressed.connect(_connect_pressed)
+	row.add_child(b)
+	var help := UI.label("Running it at church? Start the relay on this computer (cd relay, then npm start)\nand use ws://localhost:8080. Online: use your hosted relay, e.g. wss://your-relay.onrender.com",
+		20, Color(UI.INK, 0.75), false)
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help.custom_minimum_size.x = 740
+	col.add_child(help)
+
+
+func _connect_pressed() -> void:
+	var url := relay_edit.text.strip_edges()
+	if url == "":
+		return
+	if not (url.begins_with("ws://") or url.begins_with("wss://")):
+		url = ("wss://" if url.find("localhost") == -1 else "ws://") + url
+		relay_edit.text = url
+	_save_relay_url(url)
+	Net.connect_to_relay(url)
+
+
+func _toggle_fullscreen() -> void:
+	var w := get_window()
+	if w.mode == Window.MODE_FULLSCREEN or w.mode == Window.MODE_EXCLUSIVE_FULLSCREEN:
+		w.mode = Window.MODE_WINDOWED
+	else:
+		w.mode = Window.MODE_FULLSCREEN
+
+
+func _set_track_length(n: int) -> void:
+	track_length = n
+	for i in length_btns.size():
+		length_btns[i].set_pressed_no_signal(int(TRACK_LENGTHS[i][1]) == n)
+	_broadcast_state()
+
+
+func _refresh_lobby() -> void:
+	for c in roster.get_children():
+		c.queue_free()
+	var list := _players_sorted_by_order()
+	roster_title.text = "Waiting for runners…" if list.is_empty() else "RUNNERS (%d)" % list.size()
+	for p in list:
+		var chip := UI.panel(p.color if p.connected else Color(0.8, 0.8, 0.8), 999, 4, 5)
+		var sb: StyleBoxFlat = chip.get_theme_stylebox("panel")
+		sb.set_content_margin_all(6)
+		sb.content_margin_left = 18
+		sb.content_margin_right = 8
+		chip.custom_minimum_size = Vector2(300, 0)
+		var row := HBoxContainer.new()
+		chip.add_child(row)
+		var nm := UI.label(p.name + ("  (bot)" if p.is_bot else ("" if p.connected else "  (offline)")), 26,
+			UI.INK if p.color.get_luminance() > 0.45 or not p.connected else Color.WHITE)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nm.clip_text = true
+		row.add_child(nm)
+		var kick := UI.button("X", Color.WHITE, 20, UI.RED)
+		UI.pad(kick, 12, 2)
+		kick.tooltip_text = "Remove %s" % p.name
+		kick.pressed.connect(_kick.bind(p.pid))
+		row.add_child(kick)
+		roster.add_child(chip)
+	var n := list.size()
+	start_btn.disabled = n < MIN_PLAYERS
+	start_note.text = "Need at least %d runners to start" % MIN_PLAYERS if n < MIN_PLAYERS else "Press START (or Enter) when everyone is in!"
+
+
+func _refresh_standings() -> void:
+	for c in standings.get_children():
+		c.queue_free()
+	if phase == Phase.LOBBY or phase == Phase.CONNECTING:
+		var hint := UI.label("Scan the QR code to join the race!" if players.is_empty() else "%d runner%s ready" % [players.size(), "" if players.size() == 1 else "s"], 34, UI.INK)
+		hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		standings.add_child(hint)
+		return
+	var ranked := _ranked_players()
+	var shown := 0
+	for p in ranked:
+		if shown >= 10:
+			break
+		shown += 1
+		var rank := shown
+		var chip := HBoxContainer.new()
+		chip.add_theme_constant_override("separation", 6)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var badge := UI.panel(UI.rank_color(rank) if p.connected or p.finished else Color(0.75, 0.75, 0.75), 999, 4, 4)
+		var bs: StyleBoxFlat = badge.get_theme_stylebox("panel")
+		bs.set_content_margin_all(2)
+		bs.content_margin_left = 12
+		bs.content_margin_right = 12
+		badge.add_child(UI.label(str(rank), 28, UI.INK))
+		chip.add_child(badge)
+		var nm := UI.label(p.name, 30, p.color.darkened(0.25) if p.connected else Color(0.5, 0.5, 0.5), true)
+		nm.label_settings.outline_size = 0
+		if not p.connected and not p.finished:
+			nm.text = p.name + " (offline)"
+		chip.add_child(nm)
+		standings.add_child(chip)
+
+
+func _show_big(text: String, color: Color) -> void:
+	big_label.text = text
+	big_label.label_settings.font_color = color
+	big_label.visible = true
+	big_label.scale = Vector2(1.8, 1.8)
+	big_label.modulate.a = 0.0
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(big_label, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(big_label, "modulate:a", 1.0, 0.15)
+
+
+func _hide_big(delay := 0.0) -> void:
+	var tw := create_tween()
+	tw.tween_interval(delay)
+	tw.tween_property(big_label, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(func() -> void: big_label.visible = false)
+
+
+func _show_results() -> void:
+	for c in results_grid.get_children():
+		c.queue_free()
+	var ranked := _ranked_players()
+	results_grid.columns = 2 if ranked.size() > 8 else 1
+	var fsize := 34 if ranked.size() <= 8 else 26
+	var i := 0
+	for p in ranked:
+		i += 1
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		var badge := UI.panel(UI.rank_color(p.place) if p.finished else Color(0.8, 0.8, 0.8), 999, 4, 4)
+		var bs: StyleBoxFlat = badge.get_theme_stylebox("panel")
+		bs.set_content_margin_all(2)
+		bs.content_margin_left = 14
+		bs.content_margin_right = 14
+		badge.custom_minimum_size.x = 64
+		var num := UI.label(str(p.place) if p.finished else "–", fsize, UI.INK)
+		num.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.add_child(num)
+		row.add_child(badge)
+		var nm := UI.label(p.name, fsize + 4, p.color.darkened(0.2), true)
+		nm.custom_minimum_size.x = 300
+		row.add_child(nm)
+		var tm := UI.label("%.1fs" % p.finish_time if p.finished else ("DNF" if p.connected else "OFFLINE"), fsize, UI.INK, false)
+		row.add_child(tm)
+		results_grid.add_child(row)
+
+
+# =========================================================== game flow ===
+
+func _set_phase(p: Phase) -> void:
+	phase = p
+	connect_card.visible = p == Phase.CONNECTING
+	lobby_card.visible = p == Phase.LOBBY
+	results_card.visible = p == Phase.FINISHED
+	match p:
+		Phase.LOBBY:
+			audience.excitement = 0.3
+			jesus.celebrating = false
+			_refresh_lobby()
+		Phase.COUNTDOWN:
+			audience.excitement = 0.55
+		Phase.RACING:
+			audience.excitement = 0.85
+		Phase.FINISHED:
+			audience.excitement = 1.0
+			jesus.celebrating = true
+			_show_results()
+	_standings_dirty = true
+	_broadcast_state()
+
+
+func _start_countdown() -> void:
+	if phase != Phase.LOBBY or players.size() < MIN_PLAYERS:
+		return
+	# Offline players don't race.
+	for p in players.values():
+		if not p.connected:
+			_remove_player(p.pid)
+	for p in players.values():
+		_reset_player(p)
+		p.in_race = true
+		p.runner.set_waiting(false)
+		p.runner.target_x = Layout.START_X - 40.0   # step up to the start line
+	finish_count = 0
+	race_time = 0.0
+	end_timer = -1.0
+	_hug_queue.clear()
+	countdown_n = 3
+	countdown_t = 0.0
+	_set_phase(Phase.COUNTDOWN)
+	_show_big("3", UI.GOLD)
+	_play("beep")
+
+
+func _go() -> void:
+	_set_phase(Phase.RACING)
+	_show_big("GO!", Color("6bd968"))
+	_hide_big(0.7)
+	_play("go")
+	audience.burst(0.6)
+
+
+func _reset_player(p: Player) -> void:
+	p.steps = 0
+	p.last_foot = ""
+	p.finished = false
+	p.place = 0
+	p.finish_time = 0.0
+	p.last_step_ms = 0
+	p.runner.set_place(0)
+
+
+func _play_again() -> void:
+	if phase != Phase.FINISHED:
+		return
+	for p in players.values():
+		if not p.connected:
+			_remove_player(p.pid)
+	for p in players.values():
+		_reset_player(p)
+		p.in_race = false
+		p.runner.set_waiting(false)
+		p.runner.target_x = Layout.LOBBY_X
+	_hug_queue.clear()
+	jesus.go_home()
+	_relayout()
+	_set_phase(Phase.LOBBY)
+
+
+func _end_race() -> void:
+	_set_phase(Phase.FINISHED)
+	_play("fanfare")
+	fx.confetti()
+	audience.burst(1.0)
+	if _quit_after_race:
+		print("RESULTS ", JSON.stringify(_results_summary()))
+		get_tree().create_timer(1.0).timeout.connect(get_tree().quit)
+
+
+func _results_summary() -> Array:
+	var out := []
+	for p in _ranked_players():
+		out.append({"name": p.name, "place": p.place, "steps": p.steps, "time": snappedf(p.finish_time, 0.01)})
+	return out
+
+
+func _process(delta: float) -> void:
+	_clock += delta
+	if _shot_dir != "":
+		_shot_t += delta
+		if _shot_t >= 0.5:
+			_shot_t = 0.0
+			_shot_n += 1
+			get_viewport().get_texture().get_image().save_png("%s/shot_%03d.png" % [_shot_dir, _shot_n])
+	match phase:
+		Phase.LOBBY:
+			for p in players.values():
+				if not p.connected and _clock - p.dropped_at > LOBBY_DROP_GRACE:
+					_remove_player(p.pid)
+			if _autostart > 0 and players.size() >= _autostart:
+				_autostart = 0
+				_start_countdown()
+		Phase.COUNTDOWN:
+			countdown_t += delta
+			if countdown_t >= 1.0:
+				countdown_t -= 1.0
+				countdown_n -= 1
+				if countdown_n > 0:
+					_show_big(str(countdown_n), UI.GOLD)
+					_play("beep")
+					_broadcast_state()
+				else:
+					_go()
+		Phase.RACING:
+			race_time += delta
+			for p in players.values():
+				if p.is_bot and p.in_race and not p.finished:
+					p.bot_timer -= delta
+					if p.bot_timer <= 0.0:
+						p.bot_timer = 1.0 / (p.bot_rate * randf_range(0.7, 1.3))
+						_try_step(p, "R" if p.last_foot == "L" else "L")
+			if end_timer > 0.0:
+				end_timer -= delta
+				if end_timer <= 0.0:
+					_end_race()
+	_process_hugs()
+	_standings_t -= delta
+	if _standings_dirty and _standings_t <= 0.0:
+		_standings_dirty = false
+		_standings_t = 0.15
+		_refresh_standings()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_ENTER, KEY_KP_ENTER:
+				if phase == Phase.LOBBY:
+					_start_countdown()
+				elif phase == Phase.FINISHED:
+					_play_again()
+			KEY_F11:
+				_toggle_fullscreen()
+			KEY_B:
+				_add_bot()
+
+
+# ============================================================= players ===
+
+func _players_sorted_by_order() -> Array[Player]:
+	var list: Array[Player] = []
+	for p in players.values():
+		list.append(p)
+	list.sort_custom(func(a: Player, b: Player) -> bool: return a.order < b.order)
+	return list
+
+
+## Racers only: finished runners by place, then the rest by distance.
+func _ranked_players() -> Array[Player]:
+	var list: Array[Player] = []
+	for p in players.values():
+		if p.in_race:
+			list.append(p)
+	list.sort_custom(func(a: Player, b: Player) -> bool:
+		if a.finished and b.finished:
+			return a.place < b.place
+		if a.finished != b.finished:
+			return a.finished
+		if a.connected != b.connected:
+			return a.connected
+		if a.steps != b.steps:
+			return a.steps > b.steps
+		return a.order < b.order)
+	return list
+
+
+func _next_color() -> Color:
+	var used := {}
+	for p in players.values():
+		used[p.color.to_html(false)] = true
+	for hex in COLORS:
+		if not used.has(hex):
+			return Color(hex)
+	return Color.from_hsv(randf(), 0.7, 1.0)
+
+
+func _add_player(pid: String, p_name: String, is_bot := false) -> Player:
+	var p := Player.new()
+	p.pid = pid
+	p.name = p_name
+	p.color = _next_color()
+	_join_counter += 1
+	p.order = _join_counter
+	p.is_bot = is_bot
+	p.bot_rate = randf_range(4.5, 8.0)
+	p.runner = Runner.new()
+	p.runner.setup(p.name, p.color)
+	track.add_child(p.runner)
+	var racing := phase == Phase.COUNTDOWN or phase == Phase.RACING or phase == Phase.FINISHED
+	p.in_race = false
+	p.runner.set_waiting(racing)
+	players[pid] = p
+	_relayout()
+	# run in from the left edge to the waiting area before the start line
+	p.runner.place_at(-120.0, p.runner.target_y)
+	p.runner.target_x = Layout.LOBBY_X - (0.0 if not racing else 60.0)
+	p.runner.follow_speed = 3.0
+	get_tree().create_timer(1.2).timeout.connect(func() -> void:
+		if is_instance_valid(p.runner):
+			p.runner.follow_speed = 9.0)
+	_play("join", randf_range(0.9, 1.2))
+	audience.burst(0.35)
+	if phase == Phase.LOBBY:
+		_refresh_lobby()
+	_standings_dirty = true
+	_broadcast_state()
+	return p
+
+
+func _remove_player(pid: String) -> void:
+	var p: Player = players.get(pid)
+	if p == null:
+		return
+	players.erase(pid)
+	_hug_queue.erase(p)
+	if is_instance_valid(p.runner):
+		p.runner.queue_free()
+	_relayout()
+	if phase == Phase.LOBBY:
+		_refresh_lobby()
+	_standings_dirty = true
+	_check_race_end()
+	_broadcast_state()
+
+
+func _kick(pid: String) -> void:
+	var p: Player = players.get(pid)
+	if p and not p.is_bot:
+		Net.kick(pid)
+	_remove_player(pid)
+
+
+func _add_bot() -> void:
+	if phase != Phase.LOBBY or players.size() >= COLORS.size():
+		return
+	_bot_counter += 1
+	var names := ["Peter", "Andrew", "James", "John", "Philip", "Thomas", "Matthew", "Martha", "Mary", "Lydia", "Ruth", "Esther"]
+	_add_player("bot%d" % _bot_counter, names[(_bot_counter - 1) % names.size()], true)
+
+
+## Re-space lanes and resize runners for the current number of players.
+func _relayout() -> void:
+	var list := _players_sorted_by_order()
+	var ys := Layout.lane_ys(list.size())
+	var h := Layout.runner_height(list.size())
+	for i in list.size():
+		var p := list[i]
+		p.runner.target_y = ys[i]
+		p.runner.set_height(h)
+	jesus.set_height(maxf(240.0, minf(300.0, h * 1.5)))
+	background.set_lanes(ys)
+
+
+# ============================================================ messages ===
+
+func _on_net_status(state: String, detail: String) -> void:
+	match state:
+		"connecting":
+			connect_status.text = "Connecting to %s…" % detail
+		"offline":
+			connect_status.text = "%s\nRetrying… (is the relay running?)" % detail
+		"online":
+			connect_status.text = "Connected!"
+	offline_banner.visible = state != "online" and phase != Phase.CONNECTING
+	if state != "online":
+		url_label.text = "reconnecting…"
+
+
+func _on_room_ready(room: String, join_url: String) -> void:
+	print("ROOM %s %s" % [room, join_url])
+	code_label.text = room
+	var short := join_url.replace("https://", "").replace("http://", "")
+	url_label.text = short
+	lobby_url.text = short
+	lobby_code.text = "CODE: %s" % room
+	offline_banner.visible = false
+	if phase == Phase.CONNECTING:
+		_set_phase(Phase.LOBBY)
+	else:
+		_broadcast_state()   # we reconnected mid-game: refresh every phone
+
+
+func _on_player_joined(pid: String, p_name: String, _rejoin: bool) -> void:
+	var p: Player = players.get(pid)
+	if p:
+		p.connected = true
+		p.runner.set_connected(true)
+		if phase == Phase.LOBBY:
+			_refresh_lobby()
+		_standings_dirty = true
+		_send_state(p)
+		return
+	if phase == Phase.CONNECTING:
+		_set_phase(Phase.LOBBY)
+	if players.size() >= COLORS.size():
+		Net.kick(pid, "Sorry, this race is full.")
+		return
+	_add_player(pid, p_name)
+
+
+func _on_player_dropped(pid: String) -> void:
+	var p: Player = players.get(pid)
+	if p == null:
+		return
+	p.connected = false
+	p.dropped_at = _clock
+	p.runner.set_connected(false)
+	if phase == Phase.LOBBY:
+		_refresh_lobby()
+	_standings_dirty = true
+	_check_race_end()
+
+
+func _on_player_quit(pid: String) -> void:
+	_remove_player(pid)
+
+
+func _on_player_message(pid: String, data: Dictionary) -> void:
+	var p: Player = players.get(pid)
+	if p == null:
+		return
+	match str(data.get("k", "")):
+		"step":
+			if not _try_step(p, str(data.get("f", ""))):
+				_send_state(p)   # rejected: resync the phone (which foot is next, step count)
+
+
+## Returns true if the step counted.
+func _try_step(p: Player, foot: String) -> bool:
+	if phase != Phase.RACING or not p.in_race or p.finished:
+		return false
+	if foot != "L" and foot != "R":
+		return false
+	if foot == p.last_foot:
+		return false
+	var now := Time.get_ticks_msec()
+	if now - p.last_step_ms < MIN_STEP_MS:
+		return false
+	p.last_step_ms = now
+	p.last_foot = foot
+	p.steps += 1
+	p.runner.step()
+	p.runner.target_x = lerpf(Layout.START_X, Layout.FINISH_X, minf(1.0, float(p.steps) / track_length))
+	_play_step()
+	_standings_dirty = true
+	if p.steps >= track_length:
+		_finish(p)
+	elif not p.is_bot:
+		_send_state(p)
+	return true
+
+
+func _finish(p: Player) -> void:
+	finish_count += 1
+	p.finished = true
+	p.place = finish_count
+	p.finish_time = race_time
+	p.runner.set_place(p.place)
+	_hug_queue.append(p)
+	audience.burst(0.9 if p.place == 1 else 0.5)
+	if p.place == 1:
+		_play("cheer")
+		fx.confetti(Vector2(Layout.FINISH_X, 400), 90)
+	_send_state(p)
+	_check_race_end()
+
+
+func _check_race_end() -> void:
+	if phase != Phase.RACING or end_timer > 0.0:
+		return
+	var still_running := 0
+	var racers := 0
+	for p in players.values():
+		if p.in_race:
+			racers += 1
+			if p.connected and not p.finished:
+				still_running += 1
+	if still_running == 0 and (finish_count > 0 or racers == 0):
+		end_timer = 2.2   # let the last hug play out
+
+
+## Jesus glides to each finisher's lane and gives them a hug, one at a time.
+func _process_hugs() -> void:
+	if _hug_busy or _hug_queue.is_empty():
+		return
+	var p: Player = _hug_queue.pop_front()
+	if not is_instance_valid(p.runner):
+		return
+	_hug_busy = true
+	var r := p.runner
+	jesus.target_y = r.target_y + 2.0
+	r.target_x = Layout.JESUS_X - jesus.height * 0.42
+	await get_tree().create_timer(0.38).timeout
+	if is_instance_valid(r):
+		jesus.hug()
+		r.hug()
+		_play("hug", randf_range(0.95, 1.08))
+		fx.hearts(Vector2(Layout.JESUS_X - 40, r.target_y - jesus.height * 0.7), 9)
+		background.glow = 1.0
+	await get_tree().create_timer(0.55).timeout
+	if is_instance_valid(r):
+		r.target_x = Layout.REST_X - randf_range(0.0, 50.0)
+	if _hug_queue.is_empty():
+		jesus.go_home()
+	_hug_busy = false
+
+
+# ============================================== state sent to phones ===
+
+func _state_for(p: Player) -> Dictionary:
+	var ph: String = PHASE_NAMES[phase]
+	if not p.in_race and (phase == Phase.COUNTDOWN or phase == Phase.RACING):
+		ph = "lobby"   # joined late: waits for the next race
+	return {
+		"k": "st",
+		"ph": ph,
+		"name": p.name,
+		"color": "#" + p.color.to_html(false),
+		"steps": p.steps,
+		"track": track_length,
+		"place": p.place,
+		"n": countdown_n,
+		"players": players.size(),
+		"next": "R" if p.last_foot == "L" else "L",
+	}
+
+
+func _send_state(p: Player) -> void:
+	if not p.is_bot and p.connected:
+		Net.send_to(p.pid, _state_for(p))
+
+
+func _broadcast_state() -> void:
+	for p in players.values():
+		_send_state(p)

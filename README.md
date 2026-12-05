@@ -1,3 +1,111 @@
-# Race2Jesus
+# Race2Jesus – Jesus Run Multiplayer Race
 
-Work in progress.
+A party race for church and youth groups. One **big screen** shows the race; everyone
+uses their **phone** as a controller and taps **LEFT, RIGHT, LEFT, RIGHT** to run.
+Jesus waits at the finish line and hugs each runner who crosses it.
+
+![Lobby](docs/lobby.jpg)
+![Race](docs/race.jpg)
+![Phone controller](docs/phone.jpg)
+
+This is the Godot remake of the Floot version. The Floot version checked the server for
+updates every 0.3–2 seconds and saved every footstep to a database, so steps showed up late
+on the big screen. This version sends footsteps over **WebSockets** in a few milliseconds.
+The big screen runs the race rules itself, so nothing waits on a database.
+
+## How it fits together
+
+```
+ phones (browser, no install)          relay (Node.js, tiny)            big screen (Godot)
+ ┌───────────────┐   WebSocket   ┌────────────────────────┐  WebSocket  ┌──────────────────┐
+ │ LEFT │ RIGHT  │ ────────────▶ │ room codes, passes     │ ──────────▶ │ race rules,      │
+ │ name, place   │ ◀──────────── │ messages, serves the   │ ◀────────── │ runners, Jesus,  │
+ └───────────────┘               │ phone page + QR code   │             │ crowd, results   │
+                                 └────────────────────────┘             └──────────────────┘
+```
+
+* **`relay/`**: a small Node server. It hands out 4-letter room codes and forwards messages
+  between the phones and the big screen. It also serves the phone page (`relay/public`) and
+  the QR code. It doesn't know the game rules.
+* **Godot project (repo root)**: the big screen. It is the referee: it checks feet alternate,
+  ignores taps faster than ~22 a second, gives places and decides when the race ends.
+* **Phones** open a web page. Nothing to install.
+
+## Run it at church (one computer, no internet needed)
+
+Phones and the computer must be on the **same Wi-Fi**.
+
+1. Install [Node.js](https://nodejs.org) (version 18 or newer).
+2. Start the relay:
+   ```bash
+   cd relay
+   npm install      # first time only
+   npm start
+   ```
+   It prints the address phones will use, e.g. `http://192.168.1.20:8080/`.
+3. Start the big screen. Pick one:
+   * **Godot editor**: open this folder in Godot 4.5 and press Play (F5). It connects to
+     `ws://localhost:8080` by default.
+   * **Download a build**: open the latest
+     [Build game run](../../actions/workflows/build.yml) → *Artifacts* → `Race2Jesus-macOS` or
+     `Race2Jesus-Windows`. (The Mac app is not notarised: right-click → Open the first time.)
+   * **In a browser**: run `tools/build_web.sh` once, then open `http://localhost:8080/host`.
+4. Press **FULL SCREEN** (or F11). People scan the QR code, type their name and they're in.
+5. Press **START RACE** (or Enter) once at least 2 runners have joined.
+
+If phones can't connect, the Wi-Fi may block devices from talking to each other (common on
+guest networks). Use a phone hotspot or a different network, or use the online setup below.
+
+## Run it online (phones can use mobile data)
+
+1. **Host the relay on Render (free).** On [render.com](https://render.com): *New → Blueprint →*
+   pick this repo. `render.yaml` sets it up. You get an address like
+   `https://race2jesus-relay.onrender.com`.
+   (The free plan sleeps when unused. The first connection can take ~50 seconds to wake it.)
+2. **Open the big screen** from GitHub Pages:
+   `https://chaoweis.github.io/race2jesus/?relay=wss://race2jesus-relay.onrender.com`
+   (Or type the relay address into the connect box; it is remembered.)
+3. Phones scan the QR code as usual.
+
+GitHub Pages is updated automatically by `.github/workflows/build.yml` on every push to `main`.
+
+## Playing
+
+| Where | What |
+|---|---|
+| Big screen | **START RACE** / Enter starts the 3-2-1 countdown. **PLAY AGAIN** / Enter after the race. Click **X** next to a name to remove someone. Choose **SHORT / NORMAL / LONG** race. **+ TEST BOT** (or B) adds a computer runner so you can try it alone. F11 = full screen. |
+| Phone | Tap the lit-up foot. Wrong foot = buzz and no step. Steps vibrate and make a sound. **LEAVE GAME** after a race removes you. |
+
+* People who join during a race wait at the start (**NEXT RACE**) and run in the next one.
+* If a phone loses signal or the page is refreshed, it rejoins in the same lane automatically.
+  It shows **OFFLINE** on the big screen meanwhile.
+* If the big screen or the relay drops for a moment, everything reconnects to the same room.
+* The race ends when every connected runner has finished. Places, times and DNFs are shown.
+
+## Working on the game
+
+* Godot **4.5** (GL Compatibility renderer, 1920×1080, 16:9).
+* `scripts/main.gd`: game flow (lobby → countdown → racing → finished), rules, UI.
+* `scripts/net.gd`: relay connection (autoload `Net`).
+* `scripts/runner.gd`, `scripts/jesus.gd`, `scripts/audience.gd`, `scripts/background.gd`,
+  `scripts/fx.gd`: what's on screen. `scripts/layout.gd` holds positions; `scripts/ui.gd`
+  holds colours, fonts and buttons.
+* `relay/server.js`: the relay. `relay/public/`: the phone controller (plain HTML/CSS/JS).
+* Sprites come from the Floot version (`.github/workflows/fetch-sprites.yml`). Sounds are
+  generated by `tools/make_sfx.py`. Fonts: Lilita One and Nunito (SIL Open Font License).
+
+### Testing without phones
+
+```bash
+tools/e2e_test.sh                        # relay + headless big screen + 3 fake phones, full race
+cd relay && node test/sim.js ABCD 5      # 5 fake phones join room ABCD and race
+```
+
+Big-screen command-line options (after `--`): `--relay=ws://host:port`, `--autostart=N`
+(start when N runners joined), `--track=N` (steps), `--quit-after-race`.
+
+### Message format (phone ⇄ big screen, through the relay)
+
+* Phone → big screen: `{"k":"step","f":"L"}` or `"R"`.
+* Big screen → phone: `{"k":"st","ph":"lobby|countdown|racing|finished","steps":12,"track":50,
+  "place":0,"n":3,"color":"#ff5a5f","name":"Chao","players":5,"next":"R"}`.
