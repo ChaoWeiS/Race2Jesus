@@ -63,7 +63,7 @@ guest networks). Use a phone hotspot or a different network, or use the online s
    `https://race2jesus-relay.onrender.com`.
    (The free plan sleeps when unused. The first connection can take ~50 seconds to wake it.)
 2. **Open the big screen** from GitHub Pages:
-   `https://chaoweis.github.io/race2jesus/?relay=wss://race2jesus-relay.onrender.com`
+   `https://chaoweis.github.io/Race2Jesus/?relay=wss://race2jesus-relay.onrender.com`
    (Or type the relay address into the connect box; it is remembered.)
 3. Phones scan the QR code as usual.
 
