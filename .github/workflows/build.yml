@@ -53,10 +53,17 @@ jobs:
           set -e
           GODOT=~/godot/godot
           mkdir -p build/web build/windows build/macos && touch build/.gdignore
+          SHA=${GITHUB_SHA::7}
+          sed -i "s/const BUILD := \"dev\"/const BUILD := \"$SHA\"/" scripts/main.gd
           $GODOT --headless --import || true
           $GODOT --headless --export-release "Web" build/web/index.html
           # The phone controller lives next to the big screen on GitHub Pages (…/play/)
           cp -r relay/public build/web/play
+          sed -i "s/const BUILD = \"dev\"/const BUILD = \"$SHA\"/" build/web/play/controller.js
+          # Browsers cache GitHub Pages files for ~10 min: version the game data so a refresh gets the new one
+          sed -i "s/\"executable\":\"index\",/\"executable\":\"index\",\"mainPack\":\"index.pck?v=$SHA\",/" build/web/index.html
+          sed -i "s#play/vendor/qrcode.js#play/vendor/qrcode.js?v=$SHA#; s#href=\"controller.css\"#href=\"controller.css?v=$SHA\"#; s#src=\"controller.js\"#src=\"controller.js?v=$SHA\"#" build/web/index.html build/web/play/index.html
+          grep -o '"mainPack":"[^"]*"' build/web/index.html
           $GODOT --headless --export-release "Windows" build/windows/Race2Jesus.exe
           $GODOT --headless --export-release "macOS" build/macos/Race2Jesus.zip
           ls -la build/*

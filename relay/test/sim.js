@@ -31,7 +31,12 @@ for (let i = 0; i < Number(count); i++) {
       timer = setInterval(() => {
         const atHurdle = last.mode === "hurdles" && (last.hurdles || []).includes(last.steps);
         if (atHurdle && (i !== 1 || tripped)) {          // phone 2 trips once on purpose
-          ws.send(JSON.stringify({ type: "msg", data: { k: "jump" } }));
+          if (process.env.PAIRED_STEPS) {                // like an older phone page: LEFT + RIGHT taps
+            ws.send(JSON.stringify({ type: "msg", data: { k: "step", f: "L" } }));
+            ws.send(JSON.stringify({ type: "msg", data: { k: "step", f: "R" } }));
+          } else {
+            ws.send(JSON.stringify({ type: "msg", data: { k: "jump" } }));
+          }
           foot = "L"; return;
         }
         if (atHurdle) tripped = true;

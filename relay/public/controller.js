@@ -59,6 +59,7 @@
     show("msg");
   }
   const DEFAULT_RELAY = "wss://race2jesus-relay.onrender.com";
+  const BUILD = "dev";   // replaced with the git commit by the GitHub build
   function wsUrl() {
     const relay = params.get("relay");
     if (relay) return relay;
@@ -305,7 +306,7 @@
     const other = foot === "L" ? "R" : "L";
     const now = performance.now();
     const jumpMode = practice || atHurdle();
-    if (!jumpMode) { downAt[foot] = now; tap(foot, el); return; }
+    if (!jumpMode) { downAt.L = downAt.R = 0; tap(foot, el); return; }
     if (held[other] || now - downAt[other] < JUMP_WINDOW) {
       clearTimeout(pending); pending = null;
       downAt.L = downAt.R = 0;
@@ -433,6 +434,7 @@
   $("msg-btn").addEventListener("click", () => { resetJoinButton(); show("join"); });
 
   // ------------------------------------------------------------ start --
+  $("version").textContent = "version " + BUILD;
   const roomParam = (params.get("room") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
   $("room").value = roomParam;
   try { $("name").value = localStorage.getItem("r2j-name") || ""; } catch {}

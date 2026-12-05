@@ -24,6 +24,8 @@ const SETTINGS_PATH := "user://settings.cfg"
 const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"]]
 const HOWTO_TIME := 20.0         # seconds the hurdles instructions stay up (host can skip)
 const TRIP_FX_MS := 350          # at most one stumble animation/sound this often
+const HURDLE_PAIR_MS := 300      # LEFT + RIGHT arriving this close together at a hurdle = a jump
+const BUILD := "dev"             # replaced with the git commit by the GitHub build
 const HURDLE_GAP := 3.0          # extra track space (in steps) each hurdle takes up
 
 
@@ -48,6 +50,8 @@ class Player:
 	var trips := 0                  # hurdles this runner tripped at (each counted once)
 	var last_trip_ms := 0
 	var last_trip_step := -1
+	var hurdle_tap_foot := ""       # a single foot pressed at a hurdle, waiting to see if the other follows
+	var hurdle_tap_ms := 0
 	var last_seq := 0               # number of the last tap message from this phone (echoed as "ack")
 	var practiced := false
 	var hurdle_nodes: Array[Hurdle] = []
@@ -365,6 +369,8 @@ func _build_top_bar(root: Control) -> void:
 	url_label.clip_text = true
 	url_label.custom_minimum_size.x = 300
 	url_col.add_child(url_label)
+	var ver := UI.label("version " + BUILD, 14, Color(UI.INK, 0.45), false)
+	url_col.add_child(ver)
 
 	var sep := ColorRect.new()
 	sep.color = Color(UI.INK, 0.2)
@@ -854,6 +860,7 @@ func _reset_player(p: Player) -> void:
 	p.trips = 0
 	p.last_trip_ms = 0
 	p.last_trip_step = -1
+	p.hurdle_tap_foot = ""
 	p.practiced = false
 	p.runner.set_place(0)
 
@@ -927,6 +934,13 @@ func _process(delta: float) -> void:
 					_go()
 		Phase.RACING:
 			race_time += delta
+			var now_ms := Time.get_ticks_msec()
+			for p in players.values():
+				if p.hurdle_tap_foot != "" and now_ms - p.hurdle_tap_ms > HURDLE_PAIR_MS:
+					p.hurdle_tap_foot = ""   # only one foot at the hurdle: stumble, stay stuck
+					if _at_hurdle(p):
+						_trip(p, now_ms)
+						_send_state(p)
 			for p in players.values():
 				if p.is_bot and p.in_race and not p.finished:
 					p.bot_timer -= delta
@@ -1200,7 +1214,14 @@ func _try_step(p: Player, foot: String) -> bool:
 		return false
 	var now := Time.get_ticks_msec()
 	if _at_hurdle(p):
-		_trip(p, now)   # one foot at a hurdle: stumble, stay stuck until BOTH are pressed
+		# LEFT and RIGHT close together = both pressed = jump (works whatever the phone sends).
+		var other := "R" if foot == "L" else "L"
+		if p.hurdle_tap_foot == other and now - p.hurdle_tap_ms <= HURDLE_PAIR_MS:
+			p.hurdle_tap_foot = ""
+			return _try_jump(p)
+		# Otherwise wait a moment for the other foot; _process trips them if it never comes.
+		p.hurdle_tap_foot = foot
+		p.hurdle_tap_ms = now
 		return false
 	if foot == p.last_foot:
 		return false
@@ -1227,6 +1248,7 @@ func _try_jump(p: Player) -> bool:
 	if phase != Phase.RACING or not p.in_race or p.finished or not _at_hurdle(p):
 		return false
 	var now := Time.get_ticks_msec()
+	p.hurdle_tap_foot = ""
 	p.steps += 1
 	p.last_foot = ""        # either foot may go next
 	p.last_step_ms = now
