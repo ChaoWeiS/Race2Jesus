@@ -1,0 +1,38 @@
+# Copies the original runner + Jesus sprites from the Floot version of the game
+# into assets/sprites. Run it again from the Actions tab if the art ever changes.
+name: Fetch sprites from Floot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/fetch-sprites.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download sprites
+        run: |
+          set -e
+          BASE=https://assets.floot.app/a9a68794-3f84-4ee6-af17-51655b6f5d61
+          mkdir -p assets/sprites
+          curl -fsSL -o assets/sprites/jesus.png    $BASE/784b9556-2823-46de-a369-d29943988592.png
+          curl -fsSL -o assets/sprites/runner_1.png $BASE/1678036e-a4c6-46ce-a95b-e1683fd27ca1.png
+          curl -fsSL -o assets/sprites/runner_2.png $BASE/da1d65f9-7f5a-4fd3-9f4e-44dcd3907630.png
+          # Shrink from 1024px to 512px: plenty for a 1080p screen, smaller web download.
+          sudo apt-get install -y -qq imagemagick >/dev/null
+          for f in assets/sprites/*.png; do mogrify -resize 512x512 "$f"; done
+          ls -la assets/sprites
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/sprites
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Add sprites from the Floot version"
+          git push
