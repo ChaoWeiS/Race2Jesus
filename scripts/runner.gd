@@ -29,6 +29,7 @@ var _hop := 0.0           # current jump height
 var _hop_v := 0.0
 var _squash := 0.0
 var _t := 0.0
+var _trip_t := 0.0        # > 0 while stumbling
 
 
 func setup(p_name: String, p_color: Color) -> void:
@@ -69,6 +70,21 @@ func step() -> void:
 func hop(power := 520.0) -> void:
 	if _hop <= 0.5:
 		_hop_v = power
+
+
+## Hurdles: big leap (the caller moves target_x past the hurdle).
+func jump_over() -> void:
+	_set_frame(0)
+	_hop = 0.01
+	_hop_v = 760.0
+	_squash = -0.12
+	_trip_t = 0.0
+
+
+## Hurdles: clipped the hurdle with one foot and stumbled.
+func trip() -> void:
+	_trip_t = 0.7
+	_squash = 0.25
 
 
 func hug() -> void:
@@ -113,7 +129,7 @@ func _process(delta: float) -> void:
 
 	# moving on its own (walking to Jesus, entering the lobby)? animate legs
 	var dx := target_x - position.x
-	if absf(dx) > 6.0 and _run_timer <= 0.0:
+	if absf(dx) > 6.0 and _run_timer <= 0.0 and _hop == 0.0:
 		if fmod(_t, 0.16) < delta:
 			_set_frame(1 - _frame)
 	_run_timer -= delta
@@ -134,6 +150,9 @@ func _process(delta: float) -> void:
 
 	_squash = move_toward(_squash, 0.0, delta * 1.2)
 	var lean := 0.1 if (_run_timer > 0.0 or absf(dx) > 6.0) else 0.0
+	if _trip_t > 0.0:
+		_trip_t -= delta
+		lean = 0.9 * sin(clampf(_trip_t / 0.7, 0.0, 1.0) * PI)   # pitch forward, then get back up
 	_body.rotation = lerpf(_body.rotation, lean, 1.0 - exp(-12.0 * delta))
 	_body.position.y = -_hop * (height / 200.0)
 	_body.scale = Vector2(1.0 + _squash, 1.0 - _squash)

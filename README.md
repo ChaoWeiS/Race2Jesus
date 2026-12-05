@@ -7,6 +7,7 @@ Jesus waits at the finish line and hugs each runner who crosses it.
 ![Lobby](docs/lobby.jpg)
 ![Race](docs/race.jpg)
 ![Phone controller](docs/phone.jpg)
+![Hurdles mode instructions](docs/hurdles.jpg)
 
 This is the Godot remake of the Floot version. The Floot version checked the server for
 updates every 0.3–2 seconds and saved every footstep to a database, so steps showed up late
@@ -71,10 +72,21 @@ GitHub Pages is updated automatically by `.github/workflows/build.yml` on every 
 
 ## Playing
 
+**Two modes** (pick in the lobby):
+
+* **SPRINT**: tap LEFT, RIGHT, LEFT, RIGHT. First to Jesus wins.
+* **HURDLES**: same, but every runner's lane has hurdles (about one every 10 steps).
+  At a hurdle the phone flashes **JUMP!** and both buttons turn gold: press **both at the
+  same time** (within a quarter of a second) to leap over. Tapping only one foot at a hurdle
+  makes you **trip** (frozen for 0.7 s). Before the countdown, an instructions screen explains
+  this on the big screen (with a little animation). Each phone gets a **practice** jump; names
+  light up on the big screen as people manage it. It starts by itself after 20 s, or press
+  **READY, GO!** / Enter. Results show how many times each runner tripped.
+
 | Where | What |
 |---|---|
-| Big screen | **START RACE** / Enter starts the 3-2-1 countdown. **PLAY AGAIN** / Enter after the race. Click **X** next to a name to remove someone. Choose **SHORT / NORMAL / LONG** race. **+ TEST BOT** (or B) adds a computer runner so you can try it alone. F11 = full screen. |
-| Phone | Tap the lit-up foot. Wrong foot = buzz and no step. Steps vibrate and make a sound. **LEAVE GAME** after a race removes you. |
+| Big screen | Choose **SPRINT / HURDLES**. **START RACE** / Enter starts the 3-2-1 countdown (hurdles: shows the instructions first). **PLAY AGAIN** / Enter after the race. Click **X** next to a name to remove someone. Choose **SHORT / NORMAL / LONG** race. **+ TEST BOT** (or B) adds a computer runner so you can try it alone. F11 = full screen. |
+| Phone | Tap the lit-up foot. Wrong foot = buzz and no step. Hurdles: press both when it says JUMP! Steps vibrate and make a sound. **LEAVE GAME** after a race removes you. |
 
 * People who join during a race wait at the start (**NEXT RACE**) and run in the next one.
 * If a phone loses signal or the page is refreshed, it rejoins in the same lane automatically.
@@ -87,6 +99,7 @@ GitHub Pages is updated automatically by `.github/workflows/build.yml` on every 
 * Godot **4.5** (GL Compatibility renderer, 1920×1080, 16:9).
 * `scripts/main.gd`: game flow (lobby → countdown → racing → finished), rules, UI.
 * `scripts/net.gd`: relay connection (autoload `Net`).
+* `scripts/hurdle.gd`, `scripts/howto_demo.gd`: hurdles and the instructions animation.
 * `scripts/runner.gd`, `scripts/jesus.gd`, `scripts/audience.gd`, `scripts/background.gd`,
   `scripts/fx.gd`: what's on screen. `scripts/layout.gd` holds positions; `scripts/ui.gd`
   holds colours, fonts and buttons.
@@ -102,10 +115,13 @@ cd relay && node test/sim.js ABCD 5      # 5 fake phones join room ABCD and race
 ```
 
 Big-screen command-line options (after `--`): `--relay=ws://host:port`, `--autostart=N`
-(start when N runners joined), `--track=N` (steps), `--quit-after-race`.
+(start when N runners joined), `--track=N` (steps), `--mode=sprint|hurdles`, `--howto-time=S`,
+`--quit-after-race`. `MODE=hurdles TRACK=30 tools/e2e_test.sh` tests a hurdles race.
 
 ### Message format (phone ⇄ big screen, through the relay)
 
-* Phone → big screen: `{"k":"step","f":"L"}` or `"R"`.
+* Phone → big screen: `{"k":"step","f":"L"}` or `"R"`, `{"k":"jump"}` (both buttons at a hurdle),
+  `{"k":"practice"}` (did a practice jump on the instructions screen).
 * Big screen → phone: `{"k":"st","ph":"lobby|countdown|racing|finished","steps":12,"track":50,
-  "place":0,"n":3,"color":"#ff5a5f","name":"Chao","players":5,"next":"R"}`.
+  "place":0,"n":3,"color":"#ff5a5f","name":"Chao","players":5,"next":"R","mode":"hurdles",
+  "hurdles":[8,17,25,33,42],"trips":0,"practiced":false}`. Phases also include `"howto"`.

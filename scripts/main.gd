@@ -2,13 +2,14 @@ extends Node2D
 ## Jesus Run – the big screen. This is the referee: it owns the race, and the
 ## phones only send footsteps (through the relay, see net.gd).
 ##
+## Modes: SPRINT (tap left, right) and HURDLES (same, but press BOTH buttons to jump each hurdle).
 ## Keys: Enter = start / play again, F11 = full screen, B = add a test bot.
 ## Command line (after --): --relay=ws://host:port  --autostart=N  --quit-after-race
 
-enum Phase { CONNECTING, LOBBY, COUNTDOWN, RACING, FINISHED }
+enum Phase { CONNECTING, LOBBY, HOWTO, COUNTDOWN, RACING, FINISHED }
 
 const PHASE_NAMES := {
-	Phase.CONNECTING: "lobby", Phase.LOBBY: "lobby", Phase.COUNTDOWN: "countdown",
+	Phase.CONNECTING: "lobby", Phase.LOBBY: "lobby", Phase.HOWTO: "howto", Phase.COUNTDOWN: "countdown",
 	Phase.RACING: "racing", Phase.FINISHED: "finished",
 }
 const COLORS := ["ff5a5f", "ffb627", "4d96ff", "6bd968", "9b5de5", "f15bb5", "2ec4b6", "ffe14d",
@@ -19,6 +20,10 @@ const MIN_PLAYERS := 2
 const MIN_STEP_MS := 45          # faster than ~22 steps a second is a stuck finger or a cheat
 const LOBBY_DROP_GRACE := 20.0   # seconds an offline player keeps their spot in the lobby
 const SETTINGS_PATH := "user://settings.cfg"
+const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"]]
+const HOWTO_TIME := 20.0         # seconds the hurdles instructions stay up (host can skip)
+const TRIP_MS := 700             # tripping over a hurdle freezes you this long
+const HURDLE_GAP := 3.0          # extra track space (in steps) each hurdle takes up
 
 
 class Player:
@@ -38,12 +43,20 @@ class Player:
 	var bot_rate := 6.0
 	var bot_timer := 0.0
 	var last_step_ms := 0
+	var trips := 0
+	var stun_until_ms := 0
+	var practiced := false
+	var hurdle_nodes: Array[Hurdle] = []
 	var runner: Runner
 
 
 var phase := Phase.CONNECTING
 var players := {}                 # pid -> Player
 var track_length := 50
+var race_mode := "sprint"
+var hurdles: Array[int] = []      # step numbers where a hurdle stands (hurdles mode)
+var howto_t := 0.0
+var howto_time := HOWTO_TIME
 var countdown_n := 3
 var countdown_t := 0.0
 var race_time := 0.0
@@ -86,6 +99,10 @@ var roster_title: Label
 var start_btn: Button
 var start_note: Label
 var length_btns: Array[Button] = []
+var mode_btns: Array[Button] = []
+var howto_card: Control
+var howto_timer: Label
+var howto_practice: HFlowContainer
 var big_label: Label
 var results_card: Control
 var results_grid: GridContainer
@@ -130,6 +147,10 @@ func _parse_args() -> void:
 			_shot_dir = a.get_slice("=", 1)
 		elif a == "--quit-after-race":
 			_quit_after_race = true
+		elif a.begins_with("--howto-time="):
+			howto_time = float(a.get_slice("=", 1))
+		elif a.begins_with("--mode="):
+			race_mode = a.get_slice("=", 1)
 		elif a.begins_with("--track="):
 			track_length = clampi(int(a.get_slice("=", 1)), 5, 200)
 
@@ -186,7 +207,7 @@ func _build_world() -> void:
 
 
 func _load_sfx() -> void:
-	for n in ["beep", "go", "join", "hug", "cheer", "fanfare"]:
+	for n in ["beep", "go", "join", "hug", "cheer", "fanfare", "jump", "trip"]:
 		var p := AudioStreamPlayer.new()
 		p.stream = load("res://assets/sfx/%s.wav" % n)
 		add_child(p)
@@ -228,6 +249,7 @@ func _build_ui() -> void:
 	_build_top_bar(root)
 	_build_lobby_card(root)
 	_build_results_card(root)
+	_build_howto_card(root)
 	_build_connect_card(root)
 
 	big_label = UI.label("3", 360, UI.GOLD, true, 36)
@@ -369,7 +391,7 @@ func _build_lobby_card(root: Control) -> void:
 	right.add_child(roster_title)
 
 	var roster_scroll := ScrollContainer.new()
-	roster_scroll.custom_minimum_size = Vector2(0, 250)
+	roster_scroll.custom_minimum_size = Vector2(0, 200)
 	roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	right.add_child(roster_scroll)
 	roster = GridContainer.new()
@@ -378,6 +400,22 @@ func _build_lobby_card(root: Control) -> void:
 	roster.add_theme_constant_override("h_separation", 12)
 	roster.add_theme_constant_override("v_separation", 10)
 	roster_scroll.add_child(roster)
+
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 10)
+	right.add_child(mode_row)
+	mode_row.add_child(UI.label("MODE:", 28, UI.INK))
+	for i in MODES.size():
+		var mb := UI.button(MODES[i][0], Color.WHITE, 22, UI.INK)
+		mb.toggle_mode = true
+		for st in ["pressed", "hover_pressed"]:
+			var sel: StyleBoxFlat = mb.get_theme_stylebox(st)
+			sel.bg_color = UI.GOLD
+		UI.pad(mb, 18)
+		mb.pressed.connect(_set_mode.bind(str(MODES[i][1])))
+		mode_row.add_child(mb)
+		mode_btns.append(mb)
+	_set_mode(race_mode)
 
 	var len_row := HBoxContainer.new()
 	len_row.add_theme_constant_override("separation", 10)
@@ -472,6 +510,85 @@ func _build_connect_card(root: Control) -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.custom_minimum_size.x = 740
 	col.add_child(help)
+
+
+func _build_howto_card(root: Control) -> void:
+	howto_card = UI.panel(UI.CREAM, 40, 6, 14)
+	howto_card.position = Vector2(370, 170)
+	howto_card.custom_minimum_size = Vector2(1050, 0)
+	root.add_child(howto_card)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	howto_card.add_child(col)
+	var t := UI.label("HURDLES!", 80, UI.GOLD, true, 14)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(t)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 30)
+	col.add_child(row)
+	var demo := HowtoDemo.new()
+	row.add_child(demo)
+	var rules := VBoxContainer.new()
+	rules.add_theme_constant_override("separation", 16)
+	rules.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(rules)
+	for line in [["1", "Tap LEFT, RIGHT, LEFT, RIGHT to run.", Color("9fd3ff")],
+			["2", "At a hurdle, press BOTH buttons at the same time to JUMP!", UI.GOLD],
+			["3", "Tap just one foot at a hurdle and you TRIP. Ouch, lost time!", Color("ffb3b5")]]:
+		var r := HBoxContainer.new()
+		r.add_theme_constant_override("separation", 14)
+		var num := UI.panel(line[2], 999, 4, 4)
+		num.get_theme_stylebox("panel").set_content_margin_all(2)
+		num.get_theme_stylebox("panel").content_margin_left = 16
+		num.get_theme_stylebox("panel").content_margin_right = 16
+		num.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		num.add_child(UI.label(line[0], 34, UI.INK))
+		r.add_child(num)
+		var l := UI.label(line[1], 30, UI.INK, true)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = 330
+		r.add_child(l)
+		rules.add_child(r)
+	var prac := UI.label("Try it on your phone now! Practice jumps:", 26, UI.INK, false)
+	col.add_child(prac)
+	howto_practice = HFlowContainer.new()
+	howto_practice.add_theme_constant_override("h_separation", 10)
+	howto_practice.add_theme_constant_override("v_separation", 8)
+	col.add_child(howto_practice)
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 24)
+	bottom.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_child(bottom)
+	howto_timer = UI.label("Starting in 20…", 30, UI.INK, false)
+	howto_timer.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bottom.add_child(howto_timer)
+	var go := UI.button("READY, GO!", UI.GOLD, 44)
+	go.pressed.connect(_begin_countdown)
+	bottom.add_child(go)
+
+
+func _refresh_howto() -> void:
+	for c in howto_practice.get_children():
+		c.queue_free()
+	for p in _players_sorted_by_order():
+		if not p.in_race:
+			continue
+		var chip := UI.panel(p.color if p.practiced else Color("e9eef5"), 999, 4, 4)
+		var sb: StyleBoxFlat = chip.get_theme_stylebox("panel")
+		sb.set_content_margin_all(4)
+		sb.content_margin_left = 16
+		sb.content_margin_right = 16
+		var txt := (p.name + "  JUMPED!") if p.practiced else p.name
+		chip.add_child(UI.label(txt, 24, UI.INK))
+		chip.modulate.a = 1.0 if p.practiced else 0.6
+		howto_practice.add_child(chip)
+
+
+func _set_mode(m: String) -> void:
+	race_mode = m
+	for i in mode_btns.size():
+		mode_btns[i].set_pressed_no_signal(str(MODES[i][1]) == m)
+	_broadcast_state()
 
 
 func _connect_pressed() -> void:
@@ -605,7 +722,10 @@ func _show_results() -> void:
 		var nm := UI.label(p.name, fsize + 4, p.color.darkened(0.2), true)
 		nm.custom_minimum_size.x = 300
 		row.add_child(nm)
-		var tm := UI.label("%.1fs" % p.finish_time if p.finished else ("DNF" if p.connected else "OFFLINE"), fsize, UI.INK, false)
+		var time_txt := "%.1fs" % p.finish_time if p.finished else ("DNF" if p.connected else "OFFLINE")
+		if race_mode == "hurdles" and p.trips > 0:
+			time_txt += "   %d trip%s" % [p.trips, "" if p.trips == 1 else "s"]
+		var tm := UI.label(time_txt, fsize, UI.INK, false)
 		row.add_child(tm)
 		results_grid.add_child(row)
 
@@ -617,11 +737,16 @@ func _set_phase(p: Phase) -> void:
 	connect_card.visible = p == Phase.CONNECTING
 	lobby_card.visible = p == Phase.LOBBY
 	results_card.visible = p == Phase.FINISHED
+	howto_card.visible = p == Phase.HOWTO
 	match p:
 		Phase.LOBBY:
 			audience.excitement = 0.3
 			jesus.celebrating = false
 			_refresh_lobby()
+		Phase.HOWTO:
+			audience.excitement = 0.3
+			howto_t = howto_time
+			_refresh_howto()
 		Phase.COUNTDOWN:
 			audience.excitement = 0.55
 		Phase.RACING:
@@ -650,6 +775,16 @@ func _start_countdown() -> void:
 	race_time = 0.0
 	end_timer = -1.0
 	_hug_queue.clear()
+	_make_hurdles()
+	if race_mode == "hurdles":
+		_set_phase(Phase.HOWTO)   # explain jumping first; phones get a practice button
+	else:
+		_begin_countdown()
+
+
+func _begin_countdown() -> void:
+	if phase != Phase.LOBBY and phase != Phase.HOWTO:
+		return
 	countdown_n = 3
 	countdown_t = 0.0
 	_set_phase(Phase.COUNTDOWN)
@@ -672,6 +807,9 @@ func _reset_player(p: Player) -> void:
 	p.place = 0
 	p.finish_time = 0.0
 	p.last_step_ms = 0
+	p.trips = 0
+	p.stun_until_ms = 0
+	p.practiced = false
 	p.runner.set_place(0)
 
 
@@ -687,6 +825,7 @@ func _play_again() -> void:
 		p.runner.set_waiting(false)
 		p.runner.target_x = Layout.LOBBY_X
 	_hug_queue.clear()
+	_clear_hurdles()
 	jesus.go_home()
 	_relayout()
 	_set_phase(Phase.LOBBY)
@@ -705,7 +844,7 @@ func _end_race() -> void:
 func _results_summary() -> Array:
 	var out := []
 	for p in _ranked_players():
-		out.append({"name": p.name, "place": p.place, "steps": p.steps, "time": snappedf(p.finish_time, 0.01)})
+		out.append({"name": p.name, "place": p.place, "steps": p.steps, "trips": p.trips, "time": snappedf(p.finish_time, 0.01)})
 	return out
 
 
@@ -725,6 +864,11 @@ func _process(delta: float) -> void:
 			if _autostart > 0 and players.size() >= _autostart:
 				_autostart = 0
 				_start_countdown()
+		Phase.HOWTO:
+			howto_t -= delta
+			howto_timer.text = "Starting in %d…" % ceili(maxf(howto_t, 0.0))
+			if howto_t <= 0.0:
+				_begin_countdown()
 		Phase.COUNTDOWN:
 			countdown_t += delta
 			if countdown_t >= 1.0:
@@ -743,7 +887,10 @@ func _process(delta: float) -> void:
 					p.bot_timer -= delta
 					if p.bot_timer <= 0.0:
 						p.bot_timer = 1.0 / (p.bot_rate * randf_range(0.7, 1.3))
-						_try_step(p, "R" if p.last_foot == "L" else "L")
+						if _at_hurdle(p) and randf() < 0.8:
+							_try_jump(p)
+						else:   # (sometimes a bot forgets to jump and trips, like people do)
+							_try_step(p, "R" if p.last_foot == "L" else "L")
 			if end_timer > 0.0:
 				end_timer -= delta
 				if end_timer <= 0.0:
@@ -762,6 +909,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ENTER, KEY_KP_ENTER:
 				if phase == Phase.LOBBY:
 					_start_countdown()
+				elif phase == Phase.HOWTO:
+					_begin_countdown()
 				elif phase == Phase.FINISHED:
 					_play_again()
 			KEY_F11:
@@ -821,7 +970,7 @@ func _add_player(pid: String, p_name: String, is_bot := false) -> Player:
 	p.runner = Runner.new()
 	p.runner.setup(p.name, p.color)
 	track.add_child(p.runner)
-	var racing := phase == Phase.COUNTDOWN or phase == Phase.RACING or phase == Phase.FINISHED
+	var racing := phase == Phase.HOWTO or phase == Phase.COUNTDOWN or phase == Phase.RACING or phase == Phase.FINISHED
 	p.in_race = false
 	p.runner.set_waiting(racing)
 	players[pid] = p
@@ -848,6 +997,8 @@ func _remove_player(pid: String) -> void:
 		return
 	players.erase(pid)
 	_hug_queue.erase(p)
+	for h in p.hurdle_nodes:
+		h.queue_free()
 	if is_instance_valid(p.runner):
 		p.runner.queue_free()
 	_relayout()
@@ -882,6 +1033,10 @@ func _relayout() -> void:
 		var p := list[i]
 		p.runner.target_y = ys[i]
 		p.runner.set_height(h)
+		for j in p.hurdle_nodes.size():
+			p.hurdle_nodes[j].position = Vector2(_hurdle_x(j), ys[i] - 0.5)
+			p.hurdle_nodes[j].height = h
+			p.hurdle_nodes[j].queue_redraw()
 	jesus.set_height(maxf(240.0, minf(300.0, h * 1.5)))
 	background.set_lanes(ys)
 
@@ -958,6 +1113,14 @@ func _on_player_message(pid: String, data: Dictionary) -> void:
 		"step":
 			if not _try_step(p, str(data.get("f", ""))):
 				_send_state(p)   # rejected: resync the phone (which foot is next, step count)
+		"jump":
+			if not _try_jump(p):
+				_send_state(p)
+		"practice":
+			if phase == Phase.HOWTO and not p.practiced:
+				p.practiced = true
+				_play("jump", randf_range(0.9, 1.2))
+				_refresh_howto()
 
 
 ## Returns true if the step counted.
@@ -966,16 +1129,21 @@ func _try_step(p: Player, foot: String) -> bool:
 		return false
 	if foot != "L" and foot != "R":
 		return false
+	var now := Time.get_ticks_msec()
+	if now < p.stun_until_ms:
+		return false
+	if _at_hurdle(p):
+		_trip(p, now)   # one foot at a hurdle: stumble
+		return false
 	if foot == p.last_foot:
 		return false
-	var now := Time.get_ticks_msec()
 	if now - p.last_step_ms < MIN_STEP_MS:
 		return false
 	p.last_step_ms = now
 	p.last_foot = foot
 	p.steps += 1
 	p.runner.step()
-	p.runner.target_x = lerpf(Layout.START_X, Layout.FINISH_X, minf(1.0, float(p.steps) / track_length))
+	p.runner.target_x = _x_for(p.steps)
 	_play_step()
 	_standings_dirty = true
 	if p.steps >= track_length:
@@ -983,6 +1151,86 @@ func _try_step(p: Player, foot: String) -> bool:
 	elif not p.is_bot:
 		_send_state(p)
 	return true
+
+
+## Both buttons at a hurdle: leap over it.
+func _try_jump(p: Player) -> bool:
+	if phase != Phase.RACING or not p.in_race or p.finished or not _at_hurdle(p):
+		return false
+	var now := Time.get_ticks_msec()
+	if now < p.stun_until_ms:
+		return false
+	p.steps += 1
+	p.last_foot = ""        # either foot may go next
+	p.last_step_ms = now
+	p.runner.jump_over()
+	p.runner.target_x = _x_for(p.steps)
+	_play("jump", randf_range(0.9, 1.15))
+	_standings_dirty = true
+	if p.steps >= track_length:
+		_finish(p)
+	elif not p.is_bot:
+		_send_state(p)
+	return true
+
+
+func _trip(p: Player, now: int) -> void:
+	p.trips += 1
+	p.stun_until_ms = now + TRIP_MS
+	p.runner.trip()
+	var i := hurdles.find(p.steps)
+	if i >= 0 and i < p.hurdle_nodes.size():
+		p.hurdle_nodes[i].knock()
+	_play("trip", randf_range(0.9, 1.1))
+	_send_state(p)
+
+
+func _at_hurdle(p: Player) -> bool:
+	return race_mode == "hurdles" and p.steps in hurdles
+
+
+## Where a runner stands after `steps` steps (hurdles take up some extra track).
+func _x_for(steps: int) -> float:
+	var k := 0
+	for h in hurdles:
+		if h < steps:
+			k += 1
+	return Layout.START_X + (float(steps) + HURDLE_GAP * k) * _unit()
+
+
+func _hurdle_x(i: int) -> float:
+	return Layout.START_X + (float(hurdles[i]) + 0.5 + HURDLE_GAP * (i + 0.5)) * _unit()
+
+
+func _unit() -> float:
+	return (Layout.FINISH_X - Layout.START_X) / (float(track_length) + HURDLE_GAP * hurdles.size())
+
+
+## Hurdles mode: spread a hurdle about every 10 steps, one in every runner's lane.
+func _make_hurdles() -> void:
+	_clear_hurdles()
+	if race_mode != "hurdles":
+		return
+	var n := maxi(2, roundi(track_length / 10.0))
+	for i in n:
+		hurdles.append(roundi(track_length * float(i + 1) / float(n + 1)))
+	for p in players.values():
+		if not p.in_race:
+			continue
+		for j in hurdles.size():
+			var hn := Hurdle.new()
+			hn.height = p.runner.height
+			hn.position = Vector2(_hurdle_x(j), p.runner.target_y - 0.5)
+			track.add_child(hn)
+			p.hurdle_nodes.append(hn)
+
+
+func _clear_hurdles() -> void:
+	hurdles.clear()
+	for p in players.values():
+		for h in p.hurdle_nodes:
+			h.queue_free()
+		p.hurdle_nodes.clear()
 
 
 func _finish(p: Player) -> void:
@@ -1044,7 +1292,7 @@ func _process_hugs() -> void:
 
 func _state_for(p: Player) -> Dictionary:
 	var ph: String = PHASE_NAMES[phase]
-	if not p.in_race and (phase == Phase.COUNTDOWN or phase == Phase.RACING):
+	if not p.in_race and (phase == Phase.HOWTO or phase == Phase.COUNTDOWN or phase == Phase.RACING):
 		ph = "lobby"   # joined late: waits for the next race
 	return {
 		"k": "st",
@@ -1057,6 +1305,10 @@ func _state_for(p: Player) -> Dictionary:
 		"n": countdown_n,
 		"players": players.size(),
 		"next": "R" if p.last_foot == "L" else "L",
+		"mode": race_mode,
+		"hurdles": hurdles,
+		"trips": p.trips,
+		"practiced": p.practiced,
 	}
 
 

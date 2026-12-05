@@ -61,4 +61,18 @@ out = []
 for fr, du in seq:
     tt = t(du); out.append((tone(fr, du, "square")*0.6 + np.sin(2*np.pi*fr*2*tt)*0.2) * env(len(tt), r=min(du*0.5, .2)))
 save("fanfare.wav", np.concatenate(out), 0.5)
+# jump: quick rising "boing" whoosh
+d = 0.32; tt = t(d)
+jump = tone(np.linspace(260, 900, len(tt)), d) * np.exp(-tt * 6) + lowpass(rng.normal(0, 1, len(tt)), 4) * np.linspace(0.3, 0, len(tt))
+save("jump.wav", jump, 0.55)
+
+# trip: low bonk + wooden clatter
+d = 0.5; tt = t(d)
+bonk = tone(np.linspace(150, 60, len(tt)), d) * np.exp(-tt * 14)
+clatter = np.zeros(len(tt))
+for k in range(5):
+    i0 = int(SR * (0.06 + 0.07 * k)); seg = t(0.05)
+    clatter[i0:i0 + len(seg)] += tone(rng.uniform(700, 1100), 0.05, "square") * np.exp(-seg * 60) * (0.6 - 0.1 * k)
+save("trip.wav", bonk + clatter * 0.5, 0.6)
+
 print("ok", sorted(os.listdir(OUT)))

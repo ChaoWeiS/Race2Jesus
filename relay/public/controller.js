@@ -5,7 +5,8 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
-  const screens = ["join", "wait", "count", "race", "done", "msg"];
+  const screens = ["join", "wait", "howto", "count", "race", "done", "msg"];
+  const JUMP_WINDOW = 250;         // ms: both feet pressed within this = a jump
   const params = new URLSearchParams(location.search);
 
   // ------------------------------------------------------------- state --
@@ -19,6 +20,10 @@
   let localSteps = 0;
   let track = 50;
   let lastCount = null;
+  let mode = "sprint";
+  let hurdles = [];
+  let lastTrips = 0;
+  let stunUntil = 0;
   let wakeLock = null;
 
   // ------------------------------------------------------------ helpers --
@@ -83,6 +88,8 @@
   const stepSound = () => { const f = 170 + Math.random() * 120; tone(f, 0.07, "sine", 0.8, f * 0.45); };
   const buzz = () => tone(110, 0.15, "square", 0.25);
   const beep = (go) => go ? tone(880, 0.45, "triangle", 0.6) : tone(520, 0.18, "triangle", 0.5);
+  const jumpSound = () => tone(300, 0.3, "sine", 0.7, 950);
+  const tripSound = () => { tone(140, 0.25, "square", 0.35, 60); };
   const vibrate = (ms) => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 
   async function keepAwake() {
@@ -160,10 +167,19 @@
     st = s;
     phase = s.ph;
     track = s.track || track;
+    mode = s.mode || "sprint";
+    const newHurdles = s.hurdles || [];
+    if (newHurdles.join() !== hurdles.join()) { hurdles = newHurdles; drawHurdleTicks(); }
+    if (phase === "racing" && (s.trips || 0) > lastTrips) showTrip();
+    lastTrips = s.trips || 0;
     setPlayerColor(s.color);
     if (s.name) { $("race-name").textContent = s.name; $("wait-badge").textContent = s.name; }
 
     if (prevPhase === "countdown" && phase === "racing") { beep(true); vibrate(200); }
+    if (phase === "howto" && prevPhase !== "howto") {
+      $("practice-msg").textContent = "Practice now: press BOTH!";
+      $("practice-msg").classList.remove("good");
+    }
     if (phase !== "racing") {
       localSteps = s.steps || 0;
       if (phase === "lobby" || phase === "countdown") nextFoot = "L";
@@ -180,8 +196,12 @@
     if (!st) return;
     switch (phase) {
       case "lobby":
-        $("wait-note").textContent = st.players > 1 ? `${st.players} runners ready. Waiting for the host to start…` : "Waiting for more runners…";
+        $("wait-note").textContent = (mode === "hurdles" ? "Mode: HURDLES. " : "") +
+          (st.players > 1 ? `${st.players} runners ready. Waiting for the host to start…` : "Waiting for more runners…");
         show("wait");
+        break;
+      case "howto":
+        show("howto");
         break;
       case "countdown": {
         const el = $("count-num");
@@ -219,20 +239,90 @@
     show("done");
   }
 
+  function atHurdle() {
+    return phase === "racing" && mode === "hurdles" && hurdles.includes(localSteps);
+  }
+
   function updateProgress() {
     $("steps").textContent = Math.min(localSteps, track);
     $("track").textContent = track;
     $("progress-fill").style.width = Math.min(100, (localSteps / track) * 100) + "%";
   }
+  function drawHurdleTicks() {
+    for (const t of document.querySelectorAll(".hurdle-tick")) t.remove();
+    for (const h of hurdles) {
+      const t = document.createElement("div");
+      t.className = "hurdle-tick";
+      t.style.left = ((h + 0.5) / track) * 100 + "%";
+      $("progress").appendChild(t);
+    }
+  }
   function updatePedals() {
-    $("pedal-L").classList.toggle("active", nextFoot === "L");
-    $("pedal-R").classList.toggle("active", nextFoot === "R");
+    const jump = atHurdle();
+    $("pedal-L").classList.toggle("active", jump || nextFoot === "L");
+    $("pedal-R").classList.toggle("active", jump || nextFoot === "R");
+    $("pedal-L").classList.toggle("jump", jump);
+    $("pedal-R").classList.toggle("jump", jump);
+    $("jump-banner").classList.toggle("hidden", !jump || Date.now() < stunUntil);
+  }
+  function showTrip() {
+    stunUntil = Date.now() + 700;
+    tripSound(); vibrate([60, 40, 120]);
+    $("trip-banner").classList.remove("hidden");
+    $("jump-banner").classList.add("hidden");
+    $("screen-race").classList.add("tripped");
+    setTimeout(() => {
+      $("trip-banner").classList.add("hidden");
+      $("screen-race").classList.remove("tripped");
+      updatePedals();
+    }, 700);
   }
 
   // ----------------------------------------------------------- pedals --
-  function press(foot, el) {
+  // Each foot press goes through here. At a hurdle (or on the practice screen) we wait up
+  // to JUMP_WINDOW ms for the other foot: both = JUMP, only one = a normal tap (trips you).
+  const held = { L: false, R: false };
+  const downAt = { L: 0, R: 0 };
+  let pending = null;
+
+  function pedalDown(foot, el, practice) {
     unlockAudio();
-    if (phase !== "racing" || (st && st.place)) return;
+    held[foot] = true;
+    el.classList.add("pressed");
+    const other = foot === "L" ? "R" : "L";
+    const now = performance.now();
+    const jumpMode = practice || atHurdle();
+    if (!jumpMode) { downAt[foot] = now; tap(foot, el); return; }
+    if (!practice && Date.now() < stunUntil) return;
+    if (held[other] || now - downAt[other] < JUMP_WINDOW) {
+      clearTimeout(pending); pending = null;
+      downAt.L = downAt.R = 0;
+      practice ? practiceGood() : jump();
+      return;
+    }
+    downAt[foot] = now;
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      pending = null;
+      if (practice) {
+        $("practice-msg").textContent = "Both at the SAME time!";
+        buzz(); vibrate(80);
+      } else if (atHurdle()) {
+        tap(foot, el);   // only one foot: the big screen will make you trip
+      }
+    }, JUMP_WINDOW);
+  }
+  function pedalUp(foot, el) {
+    held[foot] = false;
+    el.classList.remove("pressed");
+  }
+
+  function tap(foot, el) {
+    if (phase !== "racing" || (st && st.place) || Date.now() < stunUntil) return;
+    if (atHurdle()) {   // one foot at a hurdle
+      sendToHost({ k: "step", f: foot });
+      return;
+    }
     if (foot !== nextFoot) {
       el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake");
       buzz(); vibrate(80);
@@ -243,27 +333,49 @@
     localSteps++;
     stepSound();
     vibrate(12);
-    el.classList.add("pressed");
     updatePedals();
     updateProgress();
   }
-  for (const id of ["pedal-L", "pedal-R"]) {
+
+  function jump() {
+    if (phase !== "racing" || (st && st.place)) return;
+    sendToHost({ k: "jump" });
+    localSteps++;
+    nextFoot = "L";
+    jumpSound(); vibrate(40);
+    updatePedals();
+    updateProgress();
+  }
+
+  function practiceGood() {
+    const m = $("practice-msg");
+    m.textContent = "Nice jump! You're ready!";
+    m.classList.remove("good"); void m.offsetWidth; m.classList.add("good");
+    jumpSound(); vibrate(40);
+    if (!(st && st.practiced)) sendToHost({ k: "practice" });
+  }
+
+  for (const [id, practice] of [["pedal-L", false], ["pedal-R", false], ["prac-L", true], ["prac-R", true]]) {
     const el = $(id);
-    el.addEventListener("pointerdown", (e) => { e.preventDefault(); press(el.dataset.foot, el); });
-    const up = () => el.classList.remove("pressed");
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", up);
-    el.addEventListener("pointerleave", up);
+    const foot = el.dataset.foot;
+    el.addEventListener("pointerdown", (e) => { e.preventDefault(); pedalDown(foot, el, practice); });
+    for (const ev of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(ev, () => pedalUp(foot, el));
     el.addEventListener("animationend", () => el.classList.remove("shake"));
     el.addEventListener("contextmenu", (e) => e.preventDefault());
   }
-  // Keyboard too, for testing on a laptop
+  // Keyboard too, for testing on a laptop (press both arrows together to jump)
   document.addEventListener("keydown", (e) => {
     if (e.repeat) return;
-    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") press("L", $("pedal-L"));
-    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") press("R", $("pedal-R"));
+    const practice = phase === "howto";
+    const pre = practice ? "prac-" : "pedal-";
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") pedalDown("L", $(pre + "L"), practice);
+    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") pedalDown("R", $(pre + "R"), practice);
   });
-  document.addEventListener("keyup", () => { $("pedal-L").classList.remove("pressed"); $("pedal-R").classList.remove("pressed"); });
+  document.addEventListener("keyup", (e) => {
+    const pre = phase === "howto" ? "prac-" : "pedal-";
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") pedalUp("L", $(pre + "L"));
+    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") pedalUp("R", $(pre + "R"));
+  });
 
   // ------------------------------------------------------------- join --
   function resetJoinButton() {
