@@ -206,3 +206,32 @@ input:focus { outline: 4px solid var(--gold); }
 
 .desktop-tip { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 20; background: var(--ink); color: #fff;
   font-weight: 800; font-size: 15px; padding: 10px 14px; border-radius: 14px; text-align: center; }
+
+/* ---- tug of war ---- */
+.team-pick { width: 100%; max-width: 460px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.team-btns { width: 100%; display: flex; gap: 14px; }
+.team-btn {
+  flex: 1; font-family: var(--display); font-size: 34px; color: #fff; padding: 22px 6px 16px; border-radius: 28px;
+  border: 5px solid var(--ink); box-shadow: 0 9px 0 var(--ink); display: flex; flex-direction: column; align-items: center; gap: 4px;
+  -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; opacity: 0.6; transition: transform 80ms, opacity 120ms;
+}
+.team-btn small { font-family: var(--body); font-size: 15px; font-weight: 900; -webkit-text-stroke: 0; }
+.team-btn.red { background: #ff5a5f; } .team-btn.blue { background: #4d96ff; }
+.team-btn.chosen { opacity: 1; transform: scale(1.06); outline: 5px solid var(--gold); }
+.tug-pad { flex: 1; width: 100%; max-width: 520px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.tug-score { font-family: var(--display); font-size: 26px; color: #fff; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; }
+.tug-meter { position: relative; width: 100%; height: 44px; border: 4px solid var(--ink); border-radius: 999px; overflow: hidden; display: flex; }
+.tug-zone { flex: 1; font-family: var(--display); font-size: 20px; color: #fff; display: flex; align-items: center; padding: 0 14px; }
+.tug-zone.red { background: #ff5a5f; } .tug-zone.blue { background: #4d96ff; justify-content: flex-end; }
+.tug-ribbon { position: absolute; top: -4px; bottom: -4px; width: 14px; margin-left: -7px; left: 50%; background: var(--gold); border: 3px solid var(--ink); border-radius: 6px; transition: left 120ms linear; }
+.tug-time { font-weight: 900; font-size: 18px; }
+.pull-btn {
+  width: min(78vw, 340px); aspect-ratio: 1; border-radius: 50%; border: 6px solid var(--ink); box-shadow: 0 14px 0 var(--ink);
+  background: var(--player); font-family: var(--display); font-size: clamp(44px, 14vw, 64px); color: #fff;
+  -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; touch-action: none; transition: transform 40ms, box-shadow 40ms;
+}
+.pull-btn.small { width: min(50vw, 210px); font-size: 40px; }
+.pull-btn.pressed { transform: translateY(10px) scale(0.97); box-shadow: 0 4px 0 var(--ink); }
+.tug-count { font-family: var(--display); font-size: 24px; color: #fff; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; }
+.howto-team { display: flex; gap: 10px; width: min(360px, 90%); }
+.team-btn.mini { font-size: 22px; padding: 8px 6px; border-radius: 18px; box-shadow: 0 5px 0 var(--ink); }

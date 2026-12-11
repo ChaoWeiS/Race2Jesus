@@ -12,7 +12,7 @@ for (let i = 0; i < Number(count); i++) {
   const ws = new WebSocket(relay);
   const rate = Number(process.env.BASE_RATE || 7) + i * 2; // taps per second
   let foot = "L", timer = null, sent = 0, last = null, phases = [];
-  let pausedUntil = 0, pauseDone = false, stopped = false;   // IDLE_TEST: phone 2 pauses in race 1 until warned
+  let pausedUntil = 0, pauseDone = false, stopped = false, pickedTeam = false;   // IDLE_TEST: phone 2 pauses in race 1 until warned
   const idleTest = !!process.env.IDLE_TEST;
   ws.on("open", () => setTimeout(() => ws.send(JSON.stringify({ type: "join", room, name })), i * Number(process.env.JOIN_GAP || 0)));
   ws.on("message", (raw) => {
@@ -24,10 +24,16 @@ for (let i = 0; i < Number(count); i++) {
     last = m.data;
     if (phases[phases.length - 1] !== last.ph + (last.ph === "countdown" ? last.n : "")) phases.push(last.ph + (last.ph === "countdown" ? last.n : ""));
     if (last.ph === "howto" && !last.practiced) ws.send(JSON.stringify({ type: "msg", data: { k: "practice" } }));
+    // Tug of war: phone 1 is RED, the others BLUE (so BLUE pulls harder on average)
+    if (last.mode === "tug" && last.ph === "lobby" && !last.team && !pickedTeam) {
+      pickedTeam = true;
+      ws.send(JSON.stringify({ type: "msg", data: { k: "team", t: i === 0 ? "red" : "blue" } }));
+    }
     if (idleTest && last.ph === "racing" && last.idle > 0 && !pauseDone && pausedUntil > Date.now()) {
       console.log(`${name}: big screen says MOVE! (${last.idle}s left) - tapping again`);
       pausedUntil = Date.now() + 1200; pauseDone = true;     // resume a moment later
     }
+    if (m.data.k === "rope") return;
     if (last.ph === "racing" && !timer && !last.place) {
       if (i === 0) { // cheater: same foot twice + burst
         ws.send(JSON.stringify({ type: "msg", data: { k: "step", f: "L" } }));
@@ -36,6 +42,7 @@ for (let i = 0; i < Number(count); i++) {
       }
       let tripped = false;
       timer = setInterval(() => {
+        if (last.mode === "tug") { ws.send(JSON.stringify({ type: "msg", data: { k: "pull" } })); return; }
         if (idleTest && i === 1 && last.round === 1 && last.steps === 10 && !pauseDone && pausedUntil === 0) {
           pausedUntil = Date.now() + 60000; console.log(`${name}: pausing in race 1 at step 10`);
         }

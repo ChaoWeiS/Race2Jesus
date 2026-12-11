@@ -9,6 +9,7 @@ const ART_HEIGHT := 391.0
 var height := 270.0
 var home_y := 650.0
 var target_y := 650.0
+var target_x := -1.0      # < 0: stay where he is
 var celebrating := false
 var on_water := false     # kayak race: Jesus walks on the water
 
@@ -52,6 +53,8 @@ func hug() -> void:
 func _process(delta: float) -> void:
 	_t += delta
 	position.y = lerpf(position.y, target_y, 1.0 - exp(-7.0 * delta))
+	if target_x >= 0.0:
+		position.x = lerpf(position.x, target_x, 1.0 - exp(-4.0 * delta))
 	if celebrating and _hop == 0.0 and _hop_v == 0.0 and randf() < delta * 1.2:
 		_hop_v = 520.0
 	if _hop > 0.0 or _hop_v > 0.0:

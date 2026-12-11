@@ -23,7 +23,7 @@ const KAYAK_STROKES_PER_SEC := 8.0   # kayak: about as fast as anyone can really
 const KAYAK_BURST := 4.0
 const LOBBY_DROP_GRACE := 20.0   # seconds an offline player keeps their spot in the lobby
 const SETTINGS_PATH := "user://settings.cfg"
-const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"], ["KAYAK", "kayak"]]
+const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"], ["KAYAK", "kayak"], ["TUG OF WAR", "tug"]]
 const HOWTO := {   # instructions screen before the first race (modes not listed start straight away)
 	"hurdles": {"title": "HURDLES!", "rules": [
 		"Tap LEFT, RIGHT, LEFT, RIGHT to run.",
@@ -35,6 +35,11 @@ const HOWTO := {   # instructions screen before the first race (modes not listed
 		"TILT it LEFT, then RIGHT, then LEFT… every tilt is a paddle stroke!",
 		"Tilt faster to paddle faster. First boat to reach Jesus wins!"],
 		"practice": "Try it on your phone now! Practice paddling:", "done": "PADDLED!"},
+	"tug": {"title": "TUG OF WAR WITH JESUS!", "rules": [
+		"RED team pulls left, BLUE team pulls right. Jesus is the referee!",
+		"When it says PULL!, tap the PULL button as fast as you can!",
+		"Drag the ribbon past your team's line to win. Every player counts!"],
+		"practice": "Try it on your phone now! Practice pulls:", "done": "PULLED!"},
 }
 const HOWTO_TIME := 20.0         # seconds the hurdles instructions stay up (host can skip)
 const TRIP_FX_MS := 350          # at most one stumble animation/sound this often
@@ -69,6 +74,11 @@ class Player:
 	var total_time := 0.0           # series: sum of this series' race times
 	var race_score := 0.0           # series: time counted for the race just finished
 	var race_dnf := false
+	var team := ""                  # tug of war: "red", "blue" or "" (not picked yet)
+	var tap_times: Array = []       # tug of war: recent PULL taps (ms)
+	var pulls := 0
+	var pull_tokens := 4.0
+	var last_pull_ms := 0
 	var dropped_at := 0.0
 	var is_bot := false
 	var bot_rate := 6.0
@@ -92,6 +102,9 @@ var track_length := 50
 var rounds := 1                   # races in this game (1, 3 or 5): total time decides the winner
 var round_i := 0                  # which race of the series is being run (1-based)
 var next_race_t := -1.0           # series: countdown to the next race after the results
+var tug: TugGame
+var tug_score := {"red": 0, "blue": 0}
+var _rope_send_t := 0.0
 var race_mode := "sprint"
 var hurdles: Array[int] = []      # step numbers where a hurdle stands (hurdles mode)
 var howto_t := 0.0
@@ -141,6 +154,8 @@ var start_note: Label
 var length_btns: Array[Button] = []
 var mode_btns: Array[Button] = []
 var round_btns: Array[Button] = []
+var len_row: Control
+var shuffle_btn: Button
 var results_title: Label
 var results_timer: Label
 var results_btn: Button
@@ -290,6 +305,10 @@ func _build_world() -> void:
 	jesus.position = Vector2(Layout.JESUS_X, jesus.home_y)
 	jesus.target_y = jesus.home_y
 	track.add_child(jesus)
+
+	tug = TugGame.new()
+	tug.visible = false
+	add_child(tug)
 
 	audience = Node2D.new()
 	audience.set_script(preload("res://scripts/audience.gd"))
@@ -499,7 +518,7 @@ func _build_lobby_card(root: Control) -> void:
 	roster.add_theme_constant_override("v_separation", 10)
 	roster_scroll.add_child(roster)
 
-	var mode_row := HBoxContainer.new()
+	var mode_row := HFlowContainer.new()
 	mode_row.add_theme_constant_override("separation", 10)
 	right.add_child(mode_row)
 	mode_row.add_child(UI.label("MODE:", 28, UI.INK))
@@ -532,7 +551,7 @@ func _build_lobby_card(root: Control) -> void:
 		round_btns.append(rb)
 	_set_rounds(rounds)
 
-	var len_row := HBoxContainer.new()
+	len_row = HBoxContainer.new()
 	len_row.add_theme_constant_override("separation", 10)
 	right.add_child(len_row)
 	len_row.add_child(UI.label("RACE:", 28, UI.INK))
@@ -551,6 +570,12 @@ func _build_lobby_card(root: Control) -> void:
 	bot_btn.tooltip_text = "Adds a computer runner so you can try the game alone (key: B)"
 	bot_btn.pressed.connect(_add_bot)
 	len_row.add_child(bot_btn)
+	shuffle_btn = UI.button("SHUFFLE TEAMS", Color("e9eef5"), 20)
+	UI.pad(shuffle_btn, 16)
+	shuffle_btn.tooltip_text = "Split everyone into two even teams at random"
+	shuffle_btn.visible = false
+	shuffle_btn.pressed.connect(_shuffle_teams)
+	right.add_child(shuffle_btn)
 	_set_track_length(track_length)
 
 	start_btn = UI.button("START RACE", UI.GOLD, 54)
@@ -721,10 +746,27 @@ func _set_mode(m: String) -> void:
 	for i in mode_btns.size():
 		mode_btns[i].set_pressed_no_signal(str(MODES[i][1]) == m)
 	var kayak := m == "kayak"
+	var is_tug := m == "tug"
 	background.set_water(kayak)
+	background.set_tug(is_tug)
 	jesus.on_water = kayak
+	jesus.target_x = TugGame.CENTER_X if is_tug else Layout.JESUS_X
+	jesus.home_y = (TugGame.GROUND_Y - 270.0) if is_tug else (Layout.LANE_TOP + Layout.LANE_BOTTOM) * 0.5 + 30.0   # tug: referee at the back
+	jesus.go_home()
+	tug.visible = is_tug
+	if len_row:
+		len_row.get_child(0).visible = not is_tug   # "RACE:" length buttons mean nothing in tug of war
+		for b in length_btns:
+			b.visible = not is_tug
+	if shuffle_btn:
+		shuffle_btn.visible = is_tug
 	for p in players.values():
-		p.runner.set_vehicle("kayak" if kayak else "run")
+		p.runner.set_vehicle("kayak" if kayak else ("tug" if is_tug else "run"))
+	if start_btn:
+		start_btn.text = "START PULLING" if is_tug else "START RACE"
+	_apply_team_looks()
+	if phase == Phase.LOBBY:
+		_refresh_lobby()
 	_broadcast_state()
 
 
@@ -758,6 +800,10 @@ func _refresh_lobby() -> void:
 	for c in roster.get_children():
 		c.queue_free()
 	var list := _players_sorted_by_order()
+	start_btn.text = "START PULLING" if race_mode == "tug" else "START RACE"
+	if race_mode == "tug":
+		_refresh_tug_lobby(list)
+		return
 	roster_title.text = "Waiting for runners…" if list.is_empty() else "RUNNERS (%d)" % list.size()
 	for p in list:
 		var chip := UI.panel(p.color if p.connected else Color(0.8, 0.8, 0.8), 999, 4, 5)
@@ -784,6 +830,102 @@ func _refresh_lobby() -> void:
 	start_note.text = "Need at least %d runners to start" % MIN_PLAYERS if n < MIN_PLAYERS else "Press START (or Enter) when everyone is in!"
 
 
+func _player_chip(p: Player, bg: Color) -> Control:
+	var chip := UI.panel(bg if p.connected else Color(0.8, 0.8, 0.8), 999, 4, 5)
+	var sb: StyleBoxFlat = chip.get_theme_stylebox("panel")
+	sb.set_content_margin_all(6)
+	sb.content_margin_left = 18
+	sb.content_margin_right = 8
+	chip.custom_minimum_size = Vector2(280, 0)
+	var row := HBoxContainer.new()
+	chip.add_child(row)
+	var nm := UI.label(p.name + ("  (bot)" if p.is_bot else ("" if p.connected else "  (offline)")), 26,
+		UI.INK if bg.get_luminance() > 0.45 or not p.connected else Color.WHITE)
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nm.clip_text = true
+	row.add_child(nm)
+	var kick := UI.button("X", Color.WHITE, 20, UI.RED)
+	UI.pad(kick, 12, 2)
+	kick.tooltip_text = "Remove %s" % p.name
+	kick.pressed.connect(_kick.bind(p.pid))
+	row.add_child(kick)
+	return chip
+
+
+## Tug of war lobby: RED and BLUE columns, filled as people pick a team on their phone.
+func _refresh_tug_lobby(list: Array[Player]) -> void:
+	var counts := _team_counts()
+	var picking: int = list.size() - int(counts.red) - int(counts.blue)
+	roster_title.text = "Pick a team on your phone!" if list.is_empty() else (
+		"TEAMS: %d v %d" % [counts.red, counts.blue] + ("   (%d still picking)" % picking if picking > 0 else ""))
+	for team in ["red", "blue"]:
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 8)
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_child(UI.label("RED TEAM" if team == "red" else "BLUE TEAM", 28, TugGame.team_color(team)))
+		for p in list:
+			if p.team == team:
+				col.add_child(_player_chip(p, TugGame.team_color(team)))
+		roster.add_child(col)
+	var ok := list.size() >= MIN_PLAYERS
+	start_btn.disabled = not ok
+	start_note.text = "Need at least 2 players" if not ok else (
+		"Anyone still picking joins the smaller team. Press START (or Enter)!")
+
+
+func _team_counts() -> Dictionary:
+	var c := {"red": 0, "blue": 0}
+	for p in players.values():
+		if p.team == "red" or p.team == "blue":
+			c[p.team] += 1
+	return c
+
+
+func _team_members(team: String) -> Array:
+	var out := []
+	for p in _players_sorted_by_order():
+		if p.team == team and p.in_race:
+			out.append(p)
+	return out
+
+
+## Players who haven't picked go to the smaller team (and both teams get at least one).
+func _balance_teams() -> void:
+	for p in _players_sorted_by_order():
+		if p.team == "":
+			var c := _team_counts()
+			p.team = "red" if c.red <= c.blue else "blue"
+	var c2 := _team_counts()
+	for p in _players_sorted_by_order():   # everyone picked the same team: move the last joiner
+		if c2.red == 0 or c2.blue == 0:
+			if (c2.red == 0 and p.team == "blue" and c2.blue > 1) or (c2.blue == 0 and p.team == "red" and c2.red > 1):
+				p.team = "red" if c2.red == 0 else "blue"
+				c2 = _team_counts()
+	_apply_team_looks()
+
+
+func _shuffle_teams() -> void:
+	var list := _players_sorted_by_order()
+	list.shuffle()
+	for i in list.size():
+		list[i].team = "red" if i % 2 == 0 else "blue"
+	_apply_team_looks()
+	_refresh_lobby()
+	_broadcast_state()
+
+
+## Tug of war: runners wear their team's colour and face the rope.
+func _apply_team_looks() -> void:
+	for p in players.values():
+		if race_mode == "tug":
+			p.runner.set_color(TugGame.team_color(p.team) if p.team != "" else p.color)
+			p.runner.set_facing(-1 if p.team == "blue" else 1)
+		else:
+			p.runner.set_color(p.color)
+			p.runner.set_facing(1)
+	_relayout()
+
+
 func _refresh_standings() -> void:
 	for c in standings.get_children():
 		c.queue_free()
@@ -791,6 +933,15 @@ func _refresh_standings() -> void:
 		var hint := UI.label("Scan the QR code to join the race!" if players.is_empty() else "%d runner%s ready" % [players.size(), "" if players.size() == 1 else "s"], 34, UI.INK)
 		hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		standings.add_child(hint)
+		return
+	if race_mode == "tug":
+		var sc := UI.label("RED %d – %d BLUE" % [tug_score.red, tug_score.blue] if rounds > 1 else "TUG OF WAR WITH JESUS", 34, UI.INK)
+		sc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		standings.add_child(sc)
+		if phase == Phase.RACING:
+			var tl := UI.label("   %ds left" % ceili(maxf(tug.time_left, 0.0)), 30, UI.RED)
+			tl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			standings.add_child(tl)
 		return
 	var ranked := _ranked_players()
 	if rounds > 1:
@@ -840,6 +991,10 @@ func _hide_big(delay := 0.0) -> void:
 
 
 func _show_results() -> void:
+	results_title.label_settings.font_color = UI.GOLD
+	if race_mode == "tug":
+		_show_tug_results()
+		return
 	for c in results_grid.get_children():
 		c.queue_free()
 	var series := rounds > 1
@@ -973,6 +1128,10 @@ func _start_countdown() -> void:
 		p.runner.target_x = Layout.START_X - 40.0   # step up to the start line
 	round_i = 1
 	next_race_t = -1.0
+	tug_score = {"red": 0, "blue": 0}
+	if race_mode == "tug":
+		_balance_teams()
+		tug.reset()
 	finish_count = 0
 	race_time = 0.0
 	end_timer = -1.0
@@ -999,8 +1158,13 @@ func _go() -> void:
 	for p in players.values():
 		p.last_active_ms = now
 		p.idle_deadline_ms = 0
+	if race_mode == "tug":
+		tug.reset()
+		for p in players.values():
+			p.tap_times = []
+			p.pulls = 0
 	_set_phase(Phase.RACING)
-	_show_big("GO!", Color("6bd968"))
+	_show_big("PULL!" if race_mode == "tug" else "GO!", Color("6bd968"))
 	_hide_big(0.7)
 	_play("go")
 	audience.burst(0.6)
@@ -1044,6 +1208,10 @@ func _play_again() -> void:
 		p.runner.target_x = Layout.LOBBY_X
 	_hug_queue.clear()
 	_clear_hurdles()
+	tug.reset()
+	tug_score = {"red": 0, "blue": 0}
+	if race_mode == "tug":
+		jesus.target_x = TugGame.CENTER_X
 	jesus.go_home()
 	_relayout()
 	_set_phase(Phase.LOBBY)
@@ -1054,6 +1222,12 @@ func _next_race() -> void:
 	for p in players.values():
 		if p.in_race and not p.connected:
 			_remove_player(p.pid)   # left, removed or gone: out of this series
+	if race_mode == "tug":
+		for p in players.values():
+			if p.team != "" and p.connected:   # late joiners who picked a team pull in the next round
+				p.in_race = true
+				p.runner.set_waiting(false)
+		tug.reset()
 	for p in players.values():
 		if not p.in_race:
 			continue
@@ -1073,6 +1247,10 @@ func _next_race() -> void:
 	jesus.go_home()
 	jesus.celebrating = false
 	_make_hurdles()
+	if race_mode == "tug":
+		jesus.target_x = TugGame.CENTER_X
+		jesus.go_home()
+		_tug_arrange()
 	_begin_countdown()
 
 
@@ -1160,6 +1338,23 @@ func _process(delta: float) -> void:
 					_broadcast_state()
 				else:
 					_go()
+		Phase.RACING when race_mode == "tug":
+			race_time += delta
+			for p in players.values():
+				if p.is_bot and p.in_race and p.team != "":
+					p.bot_timer -= delta
+					if p.bot_timer <= 0.0:
+						p.bot_timer = 1.0 / (p.bot_rate * randf_range(0.8, 1.4))
+						_tug_pull(p)
+			var w := tug.update(delta, _team_members("red"), _team_members("blue"))
+			_tug_arrange()
+			_rope_send_t -= delta
+			if _rope_send_t <= 0.0:
+				_rope_send_t = 0.12
+				Net.send_all({"k": "rope", "x": snappedf(tug.rope, 0.01), "t": ceili(maxf(tug.time_left, 0.0))})
+				_standings_dirty = true
+			if w != "":
+				_tug_end(w)
 		Phase.RACING:
 			race_time += delta
 			var now_ms := Time.get_ticks_msec()
@@ -1315,7 +1510,7 @@ func _add_player(pid: String, p_name: String, is_bot := false) -> Player:
 	p.bot_rate = randf_range(4.5, 8.0)
 	p.runner = Runner.new()
 	p.runner.setup(p.name, p.color)
-	p.runner.set_vehicle("kayak" if race_mode == "kayak" else "run")
+	p.runner.set_vehicle("kayak" if race_mode == "kayak" else ("tug" if race_mode == "tug" else "run"))
 	track.add_child(p.runner)
 	var racing := phase == Phase.HOWTO or phase == Phase.COUNTDOWN or phase == Phase.RACING or phase == Phase.FINISHED
 	p.in_race = false
@@ -1370,11 +1565,19 @@ func _add_bot() -> void:
 		return
 	_bot_counter += 1
 	var names := ["Peter", "Andrew", "James", "John", "Philip", "Thomas", "Matthew", "Martha", "Mary", "Lydia", "Ruth", "Esther"]
-	_add_player("bot%d" % _bot_counter, names[(_bot_counter - 1) % names.size()], true)
+	var bot := _add_player("bot%d" % _bot_counter, names[(_bot_counter - 1) % names.size()], true)
+	if race_mode == "tug":
+		var c := _team_counts()
+		bot.team = "red" if c.red <= c.blue else "blue"
+		_apply_team_looks()
+		_refresh_lobby()
 
 
 ## Re-space lanes and resize runners for the current number of players.
 func _relayout() -> void:
+	if race_mode == "tug":
+		_tug_arrange()
+		return
 	var list := _players_sorted_by_order()
 	var ys := Layout.lane_ys(list.size())
 	var h := Layout.runner_height(list.size())
@@ -1388,6 +1591,28 @@ func _relayout() -> void:
 			p.hurdle_nodes[j].queue_redraw()
 	jesus.set_height(maxf(240.0, minf(300.0, h * 1.5)))
 	background.set_lanes(ys)
+
+
+func _tug_arrange() -> void:
+	var lobby := phase == Phase.LOBBY or phase == Phase.CONNECTING
+	var red := []
+	var blue := []
+	var other := []
+	for p in _players_sorted_by_order():
+		var playing := lobby or p.in_race
+		if p.team == "red" and playing:
+			red.append(p.runner)
+		elif p.team == "blue" and playing:
+			blue.append(p.runner)
+		else:
+			other.append(p.runner)
+	tug.arrange(red, blue, [] if not lobby else other, lobby)
+	if not lobby:   # waiting for the next game: stand at the back of the pitch
+		for i in other.size():
+			other[i].target_x = 120.0 + i * 70.0
+			other[i].target_y = Layout.TRACK_TOP + 90.0
+	var no_lanes: Array[float] = []
+	background.set_lanes(no_lanes)
 
 
 # ============================================================ messages ===
@@ -1500,6 +1725,18 @@ func _on_player_message(pid: String, data: Dictionary) -> void:
 		"jump":
 			if not _try_jump(p):
 				_send_state(p)
+		"team":
+			var t := str(data.get("t", ""))
+			if race_mode == "tug" and (t == "red" or t == "blue") and (phase == Phase.LOBBY or phase == Phase.HOWTO or phase == Phase.FINISHED or not p.in_race):
+				p.team = t
+				_apply_team_looks()
+				if phase == Phase.LOBBY:
+					_refresh_lobby()
+				elif phase == Phase.HOWTO:
+					_refresh_howto()
+				_broadcast_state()
+		"pull":
+			_tug_pull(p)
 		"practice":
 			if phase == Phase.HOWTO and not p.practiced:
 				p.practiced = true
@@ -1629,6 +1866,92 @@ func _clear_hurdles() -> void:
 		p.hurdle_nodes.clear()
 
 
+## One PULL tap. At most MAX_TAPS_PER_SEC count (short bursts allowed).
+func _tug_pull(p: Player) -> void:
+	if phase != Phase.RACING or race_mode != "tug" or not p.in_race or p.team == "" or tug.winner != "":
+		return
+	var now := Time.get_ticks_msec()
+	p.pull_tokens = minf(4.0, p.pull_tokens + float(now - p.last_pull_ms) / 1000.0 * TugGame.MAX_TAPS_PER_SEC)
+	p.last_pull_ms = now
+	if p.pull_tokens < 1.0:
+		return
+	p.pull_tokens -= 1.0
+	p.tap_times.append(now)
+	p.pulls += 1
+	p.runner.step()
+	tug.pulled()
+	if randf() < 0.25:
+		_play_step()
+
+
+func _tug_end(w: String) -> void:
+	if w != "draw":
+		tug_score[w] += 1
+	var need := int(ceil(rounds / 2.0))
+	var final: bool = rounds <= 1 or round_i >= rounds or tug_score.red >= need or tug_score.blue >= need
+	next_race_t = -1.0 if final else _next_delay
+	Net.send_all({"k": "rope", "x": snappedf(tug.rope, 0.01), "t": 0})
+	# winners jump for joy, losers tumble into the mud, Jesus runs over to hug the winners
+	for p in players.values():
+		if not p.in_race:
+			continue
+		if p.team == w:
+			p.runner.hop(randf_range(380.0, 520.0))
+		elif w != "draw":
+			p.runner.trip()
+	if w != "draw":
+		var side := -1.0 if w == "red" else 1.0
+		jesus.target_x = TugGame.CENTER_X + side * (TugGame.NEAR_GAP + 60.0)
+		jesus.target_y = TugGame.GROUND_Y - 30.0   # comes forward to hug the winners
+		get_tree().create_timer(0.6).timeout.connect(func() -> void:
+			jesus.hug()
+			_play("hug")
+			fx.hearts(Vector2(jesus.target_x, TugGame.GROUND_Y - 220.0), 12))
+	jesus.celebrating = final
+	_set_phase(Phase.FINISHED)
+	_play("fanfare" if final else "cheer")
+	fx.confetti()
+	audience.burst(1.0)
+	if not final:
+		results_timer.text = "Next round in %d…" % ceili(next_race_t)
+	if _quit_after_race:
+		print("TUG ROUND %d WINNER %s SCORE %s" % [round_i, w, JSON.stringify(tug_score)])
+		if final:
+			print("TUG FINAL ", JSON.stringify(tug_score))
+			get_tree().create_timer(1.0).timeout.connect(get_tree().quit)
+
+
+func _show_tug_results() -> void:
+	for c in results_grid.get_children():
+		c.queue_free()
+	var need := int(ceil(rounds / 2.0))
+	var final: bool = rounds <= 1 or round_i >= rounds or tug_score.red >= need or tug_score.blue >= need
+	var w := tug.winner
+	if final and rounds > 1:
+		w = "red" if tug_score.red > tug_score.blue else ("blue" if tug_score.blue > tug_score.red else "draw")
+	results_title.text = "IT'S A DRAW!" if w == "draw" else ("%s TEAM WINS!" % w.to_upper())
+	results_title.label_settings.font_color = UI.GOLD if w == "draw" else TugGame.team_color(w)
+	results_btn.text = "PLAY AGAIN" if final else "NEXT ROUND"
+	results_timer.visible = not final
+	results_grid.columns = 1
+	if rounds > 1:
+		var sc := UI.label("RED %d  –  %d BLUE" % [tug_score.red, tug_score.blue], 46, UI.INK, true)
+		sc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		results_grid.add_child(sc)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 40)
+	for team in ["red", "blue"]:
+		var col := VBoxContainer.new()
+		col.custom_minimum_size.x = 330
+		col.add_child(UI.label("RED TEAM" if team == "red" else "BLUE TEAM", 32, TugGame.team_color(team)))
+		var members := _team_members(team)
+		members.sort_custom(func(a, b) -> bool: return a.pulls > b.pulls)
+		for p in members:
+			col.add_child(UI.label("%s   %d pulls" % [p.name, p.pulls], 26, UI.INK, false))
+		row.add_child(col)
+	results_grid.add_child(row)
+
+
 func _finish(p: Player) -> void:
 	finish_count += 1
 	p.finished = true
@@ -1714,8 +2037,20 @@ func _state_for(p: Player) -> Dictionary:
 		"dnf": p.race_dnf,
 		"srank": _series_rank_of(p),
 		"next_in": ceili(next_race_t) if (phase == Phase.FINISHED and next_race_t > 0.0) else 0,
-		"final": rounds <= 1 or round_i >= rounds,
+		"final": _game_over(),
+		"team": p.team,
+		"teams": _team_counts(),
+		"score": tug_score,
+		"winner": tug.winner,
+		"pulls": p.pulls,
 	}
+
+
+func _game_over() -> bool:
+	if race_mode == "tug":
+		var need := int(ceil(rounds / 2.0))
+		return rounds <= 1 or round_i >= rounds or tug_score.red >= need or tug_score.blue >= need
+	return rounds <= 1 or round_i >= rounds
 
 
 func _series_rank_of(p: Player) -> int:

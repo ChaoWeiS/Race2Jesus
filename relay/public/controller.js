@@ -174,6 +174,7 @@
         break;
       case "msg":
         if (m.data && m.data.k === "st") applyState(m.data);
+        else if (m.data && m.data.k === "rope") tugRope(m.data);
         break;
     }
   }
@@ -189,13 +190,14 @@
     const newHurdles = s.hurdles || [];
     if (newHurdles.join() !== hurdles.join()) { hurdles = newHurdles; drawHurdleTicks(); }
 
-    setPlayerColor(s.color);
+    setPlayerColor(s.mode === "tug" && s.team ? (s.team === "red" ? "#ff5a5f" : "#4d96ff") : s.color);
     if (s.name) { $("race-name").textContent = s.name; $("wait-badge").textContent = s.name; }
 
-    if (prevPhase === "countdown" && phase === "racing") { beep(true); vibrate(200); }
+    if (prevPhase === "countdown" && phase === "racing") { beep(true); vibrate(200); tugPulls = 0; $("tug-count").textContent = "0 pulls"; $("tug-ribbon").style.left = "50%"; }
+    if (phase === "howto" && prevPhase !== "howto") pracPulls = 0;
     if (phase === "howto" && prevPhase !== "howto") {
       practiceStrokes = 0;
-      $("practice-msg").textContent = mode === "kayak" ? "Practice: tilt LEFT and RIGHT!" : "Practice now: press BOTH!";
+      $("practice-msg").textContent = mode === "kayak" ? "Practice: tilt LEFT and RIGHT!" : mode === "tug" ? "Practice: tap PULL 10 times!" : "Practice now: press BOTH!";
       $("practice-msg").classList.remove("good");
     }
     if (phase !== "racing" || prevPhase !== "racing") {
@@ -217,11 +219,12 @@
     if (!st) return;
     switch (phase) {
       case "lobby":
-        $("wait-note").textContent = (mode === "hurdles" ? "Mode: HURDLES. " : mode === "kayak" ? "Mode: KAYAK. " : "") +
+        $("wait-note").textContent = (mode === "hurdles" ? "Mode: HURDLES. " : mode === "kayak" ? "Mode: KAYAK. " : mode === "tug" ? "TUG OF WAR WITH JESUS. " : "") +
           ((st.rounds || 1) > 1 ? `Best of ${st.rounds}: lowest total time wins. ` : "") +
-          (st.players > 1 ? `${st.players} runners ready. Waiting for the host to start…` : "Waiting for more runners…");
+          (st.players > 1 ? `${st.players} ${mode === "tug" ? "players" : "runners"} ready. Waiting for the host to start…` : `Waiting for more ${mode === "tug" ? "players" : "runners"}…`);
         if (mode === "kayak" && tiltState === "off") enableTilt(false);
-        $("wait-emoji").textContent = mode === "kayak" ? "🛶" : "👟";
+        $("wait-emoji").textContent = mode === "kayak" ? "🛶" : mode === "tug" ? "💪" : "👟";
+        renderTeamPick();
         $("wait-tilt").classList.toggle("hidden", !(mode === "kayak" && tiltState === "need-permission"));
         show("wait");
         break;
@@ -260,6 +263,7 @@
   }
 
   function renderDone() {
+    if (mode === "tug") return renderTugDone();
     const place = st.place || 0;
     const rounds = st.rounds || 1;
     const series = rounds > 1;
@@ -493,6 +497,15 @@
   }
 
   function updateRaceControls() {
+    const isTug = mode === "tug";
+    $("tug-pad").classList.toggle("hidden", !isTug);
+    document.querySelector("#screen-race .race-head").classList.toggle("hidden", isTug);
+    if (isTug) {
+      $("tilt-race").classList.add("hidden");
+      $("race-pedals").classList.add("hidden");
+      $("tug-score").textContent = st && st.rounds > 1 ? `RED ${st.score.red} – ${st.score.blue} BLUE` : (st && st.team === "red" ? "You're on RED" : "You're on BLUE");
+      return;
+    }
     const kayak = mode === "kayak";
     const tilt = kayak && !tiltFallback();
     setPedalIcons();
@@ -510,6 +523,20 @@
   }
 
   function setupHowto() {
+    const isTug = mode === "tug";
+    $("prac-pull").classList.toggle("hidden", !isTug);
+    $("howto-team").classList.toggle("hidden", !isTug);
+    if (isTug) {
+      $("switch-red").classList.toggle("chosen", st && st.team === "red");
+      $("switch-blue").classList.toggle("chosen", st && st.team === "blue");
+      $("howto-title").textContent = "TUG OF WAR!";
+      $("howto-rules").innerHTML = "<li>You're on the <b>" + (st && st.team === "blue" ? "BLUE" : "RED") + " team</b>. Jesus is the referee!</li>" +
+        "<li>When it says <b>PULL!</b>, tap the PULL button <b>as fast as you can</b>!</li>" +
+        "<li>Drag the ribbon past your team's line to win. <b>Everyone counts!</b></li>";
+      $("tilt-howto").classList.add("hidden");
+      $("prac-pedals").classList.add("hidden");
+      return;
+    }
     const kayak = mode === "kayak";
     $("howto-title").textContent = kayak ? "KAYAK RACE!" : "HURDLES!";
     $("howto-rules").innerHTML = kayak ? KAYAK_RULES : HURDLE_RULES;
@@ -520,6 +547,86 @@
 
     if (kayak && tiltState === "off") enableTilt(false);
     renderTilt();
+  }
+
+  // --------------------------------------------------------- tug of war --
+  let tugPulls = 0, pracPulls = 0;
+  for (const team of ["red", "blue"]) {   // switching team on the instructions screen
+    $("switch-" + team).addEventListener("click", () => { unlockAudio(); vibrate(20); sendToHost({ k: "team", t: team }); });
+  }
+  function renderTeamPick() {
+    const isTug = mode === "tug";
+    $("team-pick").classList.toggle("hidden", !isTug);
+    if (!isTug || !st) return;
+    const t = st.teams || { red: 0, blue: 0 };
+    $("cnt-red").textContent = `${t.red} player${t.red === 1 ? "" : "s"}`;
+    $("cnt-blue").textContent = `${t.blue} player${t.blue === 1 ? "" : "s"}`;
+    $("pick-red").classList.toggle("chosen", st.team === "red");
+    $("pick-blue").classList.toggle("chosen", st.team === "blue");
+  }
+  for (const team of ["red", "blue"]) {
+    $("pick-" + team).addEventListener("click", () => {
+      unlockAudio(); vibrate(20); tone(team === "red" ? 440 : 660, 0.12, "triangle", 0.5);
+      sendToHost({ k: "team", t: team });
+    });
+  }
+  function tugRope(d) {
+    // ribbon: -1 (RED's line) … +1 (BLUE's line) -> 20%…80% of the meter (the team zones' edges)
+    $("tug-ribbon").style.left = (50 + d.x * 30) + "%";
+    $("tug-time").textContent = d.t > 0 ? `${d.t}s left` : "";
+  }
+  function pull(el) {
+    unlockAudio();
+    el.classList.add("pressed");
+    if (el.id === "prac-pull") {
+      if (phase !== "howto" || (st && st.practiced)) return;
+      pracPulls++; vibrate(8); tone(200 + pracPulls * 30, 0.06, "square", 0.25);
+      if (pracPulls >= 10) practiceGood(); else $("practice-msg").textContent = `Keep going! ${10 - pracPulls} more…`;
+      return;
+    }
+    if (phase !== "racing" || mode !== "tug") return;
+    sendToHost({ k: "pull" });
+    tugPulls++;
+    $("tug-count").textContent = `${tugPulls} pulls`;
+    vibrate(8); tone(150 + Math.random() * 60, 0.05, "square", 0.2);
+  }
+  for (const id of ["pull-btn", "prac-pull"]) {
+    const el = $(id);
+    el.addEventListener("pointerdown", (e) => { e.preventDefault(); pull(el); });   // every finger counts
+    for (const ev of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(ev, () => el.classList.remove("pressed"));
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+  function renderTugDone() {
+    const w = st.winner || "";
+    const mine = st.team;
+    const series = (st.rounds || 1) > 1;
+    const over = phase === "finished";
+    let badge = "", emoji = "🤗", total = `You pulled ${st.pulls || tugPulls} times`, note = "";
+    if (!over) { badge = "Pulling…"; }
+    else if (series && st.final) {
+      const gw = st.score.red > st.score.blue ? "red" : st.score.blue > st.score.red ? "blue" : "draw";
+      badge = gw === "draw" ? "It's a draw!" : `${gw.toUpperCase()} TEAM WINS!`;
+      emoji = gw === mine ? "🏆" : "🤗";
+      note = `Final score: RED ${st.score.red} – ${st.score.blue} BLUE` + (gw === mine ? ". Your team won!" : "");
+    } else {
+      badge = w === "draw" ? "It's a draw!" : `${w.toUpperCase()} TEAM WINS!`;
+      emoji = w === mine ? "🏆" : w === "draw" ? "🤝" : "🤗";
+      note = series ? `RED ${st.score.red} – ${st.score.blue} BLUE` + (st.next_in > 0 ? ` · next round in ${st.next_in}…` : "")
+                    : (w === mine ? "Your team won! Look at the big screen." : "Good pulling! Look at the big screen.");
+    }
+    $("done-place").textContent = badge;
+    $("done-emoji").textContent = emoji;
+    $("done-total").textContent = total;
+    $("done-total").classList.remove("hidden");
+    $("done-note").textContent = note;
+    const final = !series || st.final;
+    const leave = $("leave-btn");
+    if (!(over && final)) { leave.classList.add("hidden"); leave.disabled = true; }
+    else if (leave.classList.contains("hidden")) {
+      leave.classList.remove("hidden"); leave.disabled = true;
+      setTimeout(() => { leave.disabled = false; }, 2000);
+    }
+    show("done");
   }
 
   // ----------------------------------------------------------- pedals --
@@ -594,7 +701,7 @@
 
   function practiceGood() {
     const m = $("practice-msg");
-    m.textContent = mode === "kayak" ? "Nice paddling! You're ready!" : "Nice jump! You're ready!";
+    m.textContent = mode === "kayak" ? "Nice paddling! You're ready!" : mode === "tug" ? "Strong! You're ready!" : "Nice jump! You're ready!";
     m.classList.remove("good"); void m.offsetWidth; m.classList.add("good");
     jumpSound(); vibrate(40);
     if (!(st && st.practiced)) sendToHost({ k: "practice" });

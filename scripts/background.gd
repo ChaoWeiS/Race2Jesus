@@ -3,7 +3,8 @@ extends Node2D
 
 var lane_ys: Array[float] = []
 var glow := 0.0
-var water := false       # kayak race: the track becomes a river          # extra golden glow around Jesus (pulses on hugs)
+var water := false       # kayak race: the track becomes a river
+var tug := false         # tug of war: a grass pitch with two team lines          # extra golden glow around Jesus (pulses on hugs)
 var _clouds: Array = []
 var _t := 0.0
 var _hill_far := PackedVector2Array()
@@ -37,6 +38,11 @@ func _hill(base: float, amp: float, freq: float, phase: float) -> PackedVector2A
 
 func set_water(w: bool) -> void:
 	water = w
+	queue_redraw()
+
+
+func set_tug(t: bool) -> void:
+	tug = t
 	queue_redraw()
 
 
@@ -81,10 +87,40 @@ func _draw() -> void:
 		if i % 2 == 0:
 			draw_rect(Rect2(0, Layout.HORIZON_Y + i * 50, Layout.W, 25), Color(1, 1, 1, 0.04))
 
-	if water:
+	if tug:
+		_draw_tug_pitch()
+	elif water:
 		_draw_river()
 	else:
 		_draw_running_track()
+
+
+## Tug of war: chalk-lined pitch, a muddy puddle in the middle, RED and BLUE winning lines.
+func _draw_tug_pitch() -> void:
+	var top := Layout.TRACK_TOP + 10.0
+	var bottom := Layout.TRACK_BOTTOM
+	draw_rect(Rect2(60, top, Layout.W - 120, bottom - top), Color("4fb43e"))
+	for i in 10:
+		if i % 2 == 0:
+			draw_rect(Rect2(60 + i * (Layout.W - 120) / 10.0, top, (Layout.W - 120) / 10.0, bottom - top), Color(1, 1, 1, 0.05))
+	draw_rect(Rect2(60, top, Layout.W - 120, bottom - top), Color(1, 1, 1, 0.8), false, 5.0)
+	var cx := TugGame.CENTER_X
+	var gy := TugGame.GROUND_Y
+	# mud
+	draw_set_transform(Vector2(cx, gy - 12.0), 0.0, Vector2(1.0, 0.28))
+	draw_circle(Vector2.ZERO, 150.0, Color("6b4a2b"))
+	draw_circle(Vector2(-20, -10), 110.0, Color("7d5634"))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# centre line + team lines
+	draw_line(Vector2(cx, top + 6), Vector2(cx, bottom - 6), Color(1, 1, 1, 0.5), 4.0)
+	for side in [-1, 1]:
+		var x: float = cx + side * TugGame.WIN_PX
+		var col := TugGame.RED if side < 0 else TugGame.BLUE
+		draw_rect(Rect2(x - 7, top + 6, 14, bottom - top - 12), Color.WHITE)
+		draw_rect(Rect2(x - 4, top + 6, 8, bottom - top - 12), col)
+		_text_center("RED WINS" if side < 0 else "BLUE WINS", Vector2(x, top + 44), 30, col)
+	_text_center("RED TEAM", Vector2(260, top - 8), 34, TugGame.RED)
+	_text_center("BLUE TEAM", Vector2(Layout.W - 260, top - 8), 34, TugGame.BLUE)
 
 
 func _draw_running_track() -> void:

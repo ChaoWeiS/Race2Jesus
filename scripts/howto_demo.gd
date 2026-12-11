@@ -22,6 +22,9 @@ func _draw() -> void:
 	if kind == "kayak":
 		_draw_kayak()
 		return
+	if kind == "tug":
+		_draw_tug()
+		return
 	var w := size.x
 	var ground := 235.0
 	var hurdle_x := w * 0.58
@@ -121,3 +124,35 @@ func _draw_kayak() -> void:
 	draw_colored_polygon(hull, color)
 	draw_polyline(hull + PackedVector2Array([hull[0]]), UI.INK, 4.0)
 	draw_rect(Rect2(o.x - 60, o.y + 2, 120, 12), Color("3fa7e0", 0.8))
+
+
+## Tug of war: two players heave on a rope, the ribbon wobbles, and a PULL button gets mashed.
+func _draw_tug() -> void:
+	var w := size.x
+	var ground := 190.0
+	draw_rect(Rect2(0, ground, w, 10), Color("4fb43e"))
+	var cx := w * 0.5
+	var sway := sin(_t * 3.0) * 30.0
+	var tap := fmod(_t, 0.18) < 0.09
+	var sc := 120.0 / Runner.ART_HEIGHT
+	var hand_y := ground - 55.0
+	draw_line(Vector2(cx - 230 + sway, hand_y), Vector2(cx + 230 + sway, hand_y), UI.INK, 9.0)
+	draw_line(Vector2(cx - 230 + sway, hand_y), Vector2(cx + 230 + sway, hand_y), Color("d9a66b"), 5.0)
+	var flag := PackedVector2Array([Vector2(cx + sway - 12, hand_y), Vector2(cx + sway + 12, hand_y), Vector2(cx + sway, hand_y + 40)])
+	draw_colored_polygon(flag, UI.GOLD)
+	draw_polyline(flag + PackedVector2Array([flag[0]]), UI.INK, 3.0)
+	for side in [-1, 1]:
+		var col: Color = TugGame.RED if side < 0 else TugGame.BLUE
+		var tex: Texture2D = Runner.FRAMES[1 if tap else 0]
+		var feet: Vector2 = Runner.FEET[1 if tap else 0]
+		var x: float = cx + sway + side * 150.0
+		draw_set_transform(Vector2(x, ground), -0.3 * side, Vector2(-side * sc, sc))
+		draw_texture_rect(tex, Rect2(-feet, Vector2(512, 512)), false, col.lerp(Color.WHITE, 0.25))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# the PULL button being mashed
+	var bc := Vector2(cx, 262)
+	var r := 34.0 if tap else 38.0
+	draw_circle(bc + Vector2(0, 5), r + 4, UI.INK)
+	draw_circle(bc, r, UI.RED)
+	_text_center("PULL!", bc + Vector2(0, 9), 24, Color.WHITE)
+	_text_center("TAP TAP TAP!", Vector2(cx + 150, 270), 26, UI.RED)

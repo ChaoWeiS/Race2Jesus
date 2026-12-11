@@ -87,7 +87,7 @@ runner who stops tapping gets a big red **5-second countdown** on the TV and on 
 tap cancels it, and stopping again starts it again. At 0 they're taken out of the race so it can
 finish (shown as REMOVED). They can scan the QR code to join the next game.
 
-**Three modes** (pick in the lobby, or press M to cycle):
+**Modes** (pick in the lobby, or press M to cycle):
 
 * **SPRINT**: tap LEFT, RIGHT, LEFT, RIGHT. First to Jesus wins.
 * **KAYAK**: the track becomes a river and everyone gets a canoe. Hold the phone **upright** and
@@ -96,6 +96,13 @@ finish (shown as REMOVED). They can scan the QR code to join the next game.
   asks permission). Kayak is **tilt only**: there are no buttons, and the big screen accepts at
   most 8 strokes a second. A phone that sends no tilt readings shows tips and a **TRY AGAIN**
   button. (Tilt needs the https page, so use GitHub Pages or a hosted relay, not a local `http://` relay.)
+* **TUG OF WAR WITH JESUS** (not a race, but it's in the same lobby): after scanning, everyone
+  taps **RED TEAM** or **BLUE TEAM** on their phone (switching is allowed until the countdown, even on
+  the instructions screen). The TV lobby shows both teams; **SHUFFLE TEAMS** splits everyone at
+  random, and anyone who hasn't picked joins the smaller team. Then mash the giant **PULL!** button.
+  Each team pulls with its members' *average* taps per second, so uneven teams stay fair. Drag the
+  ribbon past your team's line to win; after 45 s the team that's ahead wins. Jesus referees from the
+  back and runs over to hug the winners. Best of 3 / 5 = first team to win 2 / 3 rounds.
 * **HURDLES**: same, but every runner's lane has hurdles (about one every 10 steps).
   At a hurdle the phone flashes **JUMP!** and both buttons turn gold: press **both at the
   same time** (within a quarter of a second) to leap over. Tapping only one foot at a hurdle
@@ -125,7 +132,8 @@ finish (shown as REMOVED). They can scan the QR code to join the next game.
   bursts allowed, so taps that arrive bunched up on a slow frame or Wi-Fi hiccup still count).
 * `scripts/main.gd`: game flow (lobby → countdown → racing → finished), rules, UI.
 * `scripts/net.gd`: relay connection (autoload `Net`).
-* `scripts/hurdle.gd`, `scripts/howto_demo.gd`: hurdles and the instructions animation.
+* `scripts/hurdle.gd`, `scripts/howto_demo.gd`: hurdles and the instructions animations.
+* `scripts/tug_game.gd`: tug of war rope, ribbon, team line-up and pulling physics.
 * `scripts/runner.gd`, `scripts/jesus.gd`, `scripts/audience.gd`, `scripts/background.gd`,
   `scripts/fx.gd`: what's on screen. `scripts/layout.gd` holds positions; `scripts/ui.gd`
   holds colours, fonts and buttons.

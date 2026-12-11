@@ -38,6 +38,13 @@
     <div id="wait-badge" class="badge">Runner</div>
     <p class="foot-note" id="wait-note">Waiting for the host to start…</p>
     <button id="wait-tilt" class="btn btn-gold hidden">TURN ON TILT FOR KAYAK</button>
+    <div id="team-pick" class="team-pick hidden">
+      <p class="sub">Pick your team!</p>
+      <div class="team-btns">
+        <button id="pick-red" class="team-btn red">RED<small id="cnt-red">0 players</small></button>
+        <button id="pick-blue" class="team-btn blue">BLUE<small id="cnt-blue">0 players</small></button>
+      </div>
+    </div>
   </section>
 
   <!-- 2b. Hurdles instructions + practice -->
@@ -50,6 +57,11 @@
     </ol>
     <p id="practice-msg" class="practice-msg">Practice now: press BOTH!</p>
     <div id="tilt-howto" class="tilt-host hidden"></div>
+    <div id="howto-team" class="howto-team hidden">
+      <button id="switch-red" class="team-btn red mini">RED</button>
+      <button id="switch-blue" class="team-btn blue mini">BLUE</button>
+    </div>
+    <button id="prac-pull" class="pull-btn small hidden">PULL!</button>
     <div id="prac-pedals" class="pedals practice">
       <button id="prac-L" class="pedal pedal-left active" data-foot="L" aria-label="Left foot">
         <svg viewBox="0 0 64 100" class="foot flip"><use href="#foot-shape"/></svg><span>LEFT</span>
@@ -77,6 +89,16 @@
     <div id="trip-banner" class="trip-banner hidden">STUCK! Press BOTH together!</div>
     <div id="idle-banner" class="idle-banner hidden">STILL THERE? KEEP TAPPING! <span id="idle-n">5</span></div>
     <div id="tilt-race" class="tilt-host hidden"></div>
+    <div id="tug-pad" class="tug-pad hidden">
+      <div id="tug-score" class="tug-score"></div>
+      <div class="tug-meter">
+        <div class="tug-zone red">RED</div><div class="tug-zone blue">BLUE</div>
+        <div id="tug-ribbon" class="tug-ribbon"></div>
+      </div>
+      <div id="tug-time" class="tug-time"></div>
+      <button id="pull-btn" class="pull-btn">PULL!</button>
+      <div id="tug-count" class="tug-count">0 pulls</div>
+    </div>
     <div id="race-pedals" class="pedals">
       <button id="pedal-L" class="pedal pedal-left active" data-foot="L" aria-label="Left foot">
         <svg viewBox="0 0 64 100" class="foot flip"><use href="#foot-shape"/></svg>

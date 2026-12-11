@@ -22,7 +22,8 @@ var waiting := false      # joined mid-race: runs in the next race
 var waiting_text := "NEXT RACE"
 var note_override := ""   # e.g. "REMOVED"
 var idle_left := 0        # > 0: "move or be removed" countdown shown above the runner
-var vehicle := "run"      # "run" (sprite on foot) or "kayak" (drawn canoe + paddler)
+var vehicle := "run"      # "run" (sprite on foot), "kayak" (drawn canoe + paddler) or "tug" (pulling a rope)
+var facing := 1           # 1 = faces right, -1 = faces left (tug of war: BLUE faces left)
 var _paddle_ang := 0.0
 var _paddle_target := 0.6
 var _splashes: Array = [] # [pos, vel, life] droplets from the paddle
@@ -86,6 +87,16 @@ func hop(power := 520.0) -> void:
 		return
 	if _hop <= 0.5:
 		_hop_v = power
+
+
+func set_facing(f: int) -> void:
+	facing = f
+
+
+func set_color(c: Color) -> void:
+	color = c
+	_apply_tint()
+	queue_redraw()
 
 
 func set_vehicle(v: String) -> void:
@@ -200,12 +211,14 @@ func _process(delta: float) -> void:
 			sp[2] -= delta
 		_splashes = _splashes.filter(func(sp) -> bool: return sp[2] > 0.0)
 	var lean := 0.1 if (_run_timer > 0.0 or absf(dx) > 6.0) else 0.0
+	if vehicle == "tug":   # lean back away from the rope, harder while pulling
+		lean = -(0.22 + (0.14 if _run_timer > 0.0 else 0.0))
 	if _trip_t > 0.0:
 		_trip_t -= delta
 		lean = 0.9 * sin(clampf(_trip_t / 0.7, 0.0, 1.0) * PI)   # pitch forward, then get back up
-	_body.rotation = lerpf(_body.rotation, lean, 1.0 - exp(-12.0 * delta))
+	_body.rotation = lerpf(_body.rotation, lean * facing, 1.0 - exp(-12.0 * delta))
 	_body.position.y = -_hop * (height / 200.0)
-	_body.scale = Vector2(1.0 + _squash, 1.0 - _squash)
+	_body.scale = Vector2((1.0 + _squash) * facing, 1.0 - _squash)
 	queue_redraw()
 
 
