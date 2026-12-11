@@ -19,6 +19,8 @@ const TRACK_LENGTHS := [["SHORT", 30], ["NORMAL", 50], ["LONG", 80]]
 const MIN_PLAYERS := 2
 const MAX_STEPS_PER_SEC := 20.0  # sustained tapping faster than this is a cheat or a stuck finger…
 const STEP_BURST := 8.0          # …but taps that arrive bunched up (slow frame, Wi-Fi hiccup) still count
+const KAYAK_STROKES_PER_SEC := 8.0   # kayak: about as fast as anyone can really rock a phone
+const KAYAK_BURST := 4.0
 const LOBBY_DROP_GRACE := 20.0   # seconds an offline player keeps their spot in the lobby
 const SETTINGS_PATH := "user://settings.cfg"
 const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"], ["KAYAK", "kayak"]]
@@ -1524,7 +1526,9 @@ func _try_step(p: Player, foot: String) -> bool:
 		return false
 	if foot == p.last_foot:
 		return false
-	p.step_tokens = minf(STEP_BURST, p.step_tokens + float(now - p.last_step_ms) / 1000.0 * MAX_STEPS_PER_SEC)
+	var rate := KAYAK_STROKES_PER_SEC if race_mode == "kayak" else MAX_STEPS_PER_SEC
+	var burst := KAYAK_BURST if race_mode == "kayak" else STEP_BURST
+	p.step_tokens = minf(burst, p.step_tokens + float(now - p.last_step_ms) / 1000.0 * rate)
 	if p.step_tokens < 1.0:
 		return false
 	p.step_tokens -= 1.0

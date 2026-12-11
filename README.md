@@ -93,9 +93,9 @@ finish (shown as REMOVED). They can scan the QR code to join the next game.
 * **KAYAK**: the track becomes a river and everyone gets a canoe. Hold the phone **upright** and
   **tilt it left, right, left…**: each tilt is a paddle stroke. Jesus waits on the water at the finish.
   An instructions screen with a tilt practice comes first. On iPhones, tap **TURN ON TILT** (Safari
-  asks permission). Phones without a tilt sensor, or anyone who taps **"Can't tilt? Use buttons
-  instead"**, paddle with LEFT/RIGHT taps. (Tilt needs the https page, so use GitHub Pages or a
-  hosted relay; on a local `http://` relay phones use the buttons.)
+  asks permission). Kayak is **tilt only**: there are no buttons, and the big screen accepts at
+  most 8 strokes a second. A phone that sends no tilt readings shows tips and a **TRY AGAIN**
+  button. (Tilt needs the https page, so use GitHub Pages or a hosted relay, not a local `http://` relay.)
 * **HURDLES**: same, but every runner's lane has hurdles (about one every 10 steps).
   At a hurdle the phone flashes **JUMP!** and both buttons turn gold: press **both at the
   same time** (within a quarter of a second) to leap over. Tapping only one foot at a hurdle

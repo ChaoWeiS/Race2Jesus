@@ -371,17 +371,21 @@
     '<div class="tilt-view"><div class="tilt-arrow tl">&#9664; TILT LEFT</div>' +
     '<div class="tilt-phone"><div>&#128758;</div></div><div class="tilt-arrow tr">TILT RIGHT &#9654;</div></div>' +
     '<div class="tilt-meter"><div class="tilt-zone l"></div><div class="tilt-zone r"></div><div class="tilt-needle"></div></div>' +
-    '<p class="tilt-msg"></p><button class="tilt-manual">Can\'t tilt? Use buttons instead</button>';
+    '<p class="tilt-msg"></p>';
   for (const id of ["tilt-race", "tilt-howto"]) {
     $(id).innerHTML = TILT_HTML;
-    $(id).querySelector(".tilt-enable").addEventListener("click", () => { unlockAudio(); enableTilt(true); });
-    $(id).querySelector(".tilt-manual").addEventListener("click", () => { tiltState = "denied"; refreshTiltUi(); });
+    $(id).querySelector(".tilt-enable").addEventListener("click", () => {
+      unlockAudio();
+      if (tiltState !== "on") { tiltState = "off"; tiltMin = 999; tiltMax = -999; }
+      enableTilt(true);
+    });
   }
   $("wait-tilt").addEventListener("click", () => { unlockAudio(); enableTilt(true); });
 
   const needsPermission = () => typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function";
   const isLandscape = () => window.innerWidth > window.innerHeight * 1.1;
-  const tiltFallback = () => tiltState === "none" || tiltState === "denied";
+  // Kayak is tilt-only (buttons would be cheating), so there is no button fallback any more.
+  const tiltFallback = () => false;
 
   async function enableTilt(fromTap) {
     if (tiltState === "on") return;
@@ -401,20 +405,15 @@
     setTimeout(() => {
       if (tiltState !== "waiting") return;
       // Nothing yet: on iPhone that means "tap to allow"; otherwise there's no sensor → tap buttons.
-      tiltState = needsPermission() && !fromTap ? "need-permission" : "none";
+      tiltState = needsPermission() && !fromTap ? "need-permission" : "none";   // (still listening)
       refreshTiltUi();
     }, 1500);
   }
 
   function onOrient(e) {
     if (e.gamma == null) return;
-    if (tiltState === "denied") return;   // they chose the buttons
     tiltMin = Math.min(tiltMin, e.gamma); tiltMax = Math.max(tiltMax, e.gamma);
-    if (tiltState === "none") {
-      // We gave up on a "frozen" sensor, but it's moving now after all: back to tilting.
-      if (tiltMax - tiltMin < 8) return;
-      tiltState = "waiting";
-    }
+    if (tiltState === "frozen" && tiltMax - tiltMin < 3) return;   // still not really moving
     if (tiltState !== "on") { tiltState = "on"; tiltOnAt = Date.now(); tiltMin = tiltMax = e.gamma; refreshTiltUi(); }
     tiltVal = tiltVal * 0.4 + e.gamma * 0.6;
     if (mode === "kayak" && !isLandscape()) {
@@ -446,13 +445,8 @@
   // so a phone resting on the table during the instructions keeps tilt on.
   setInterval(() => {
     if (mode !== "kayak" || tiltState !== "on" || (phase !== "racing" && phase !== "howto")) return;
-    if (Date.now() - tiltOnAt > 6000 && tiltMax - tiltMin < 0.01) { tiltState = "none"; refreshTiltUi(); }
+    if (Date.now() - tiltOnAt > 6000 && tiltMax - tiltMin < 0.01) { tiltState = "frozen"; refreshTiltUi(); }
   }, 1000);
-  for (const id of ["use-tilt-race", "use-tilt-howto"]) {
-    $(id).addEventListener("click", () => {   // from the buttons back to tilting (a tap, so iPhones can ask)
-      unlockAudio(); tiltState = "off"; tiltMin = 999; tiltMax = -999; enableTilt(true);
-    });
-  }
 
   /** Feet for running, paddles for the kayak race (when it falls back to buttons). */
   function setPedalIcons() {
@@ -468,12 +462,20 @@
     const next = tiltSide === "L" ? "R" : tiltSide === "R" ? "L" : "";
     const deg = Math.max(-45, Math.min(45, tiltVal));
     let msg = "";
-    if (tiltState === "need-permission") msg = "Tap the button so your phone can feel the tilt.";
+    let button = "";
+    if (tiltState === "need-permission") { msg = "Tap the button so your phone can feel the tilt."; button = "TAP TO TURN ON TILT"; }
     else if (tiltState === "waiting" || tiltState === "off") msg = "Tilt your phone…";
+    else if (tiltState === "denied") { msg = "Tilt was blocked. Tap TRY AGAIN and choose Allow (or reload this page)."; button = "TRY AGAIN"; }
+    else if (tiltState === "none" || tiltState === "frozen") {
+      msg = "Your phone isn't sending tilt. Hold it upright and rock it left and right. Still nothing? Check Settings → motion sensors for your browser, or join on another phone.";
+      button = "TRY AGAIN";
+    }
     else if (tiltState === "on" && isLandscape()) msg = "Turn your phone UPRIGHT!";
     for (const id of ["tilt-race", "tilt-howto"]) {
       const w = $(id);
-      w.querySelector(".tilt-enable").classList.toggle("hidden", tiltState !== "need-permission");
+      const en = w.querySelector(".tilt-enable");
+      en.classList.toggle("hidden", !button);
+      if (button) en.textContent = button;
       w.querySelector(".tl").classList.toggle("on", next === "L" || next === "");
       w.querySelector(".tr").classList.toggle("on", next === "R" || next === "");
       w.querySelector(".tilt-needle").style.left = (50 + (deg / 45) * 46) + "%";
@@ -496,7 +498,7 @@
     setPedalIcons();
     $("tilt-race").classList.toggle("hidden", !tilt);
     $("race-pedals").classList.toggle("hidden", tilt);
-    $("use-tilt-race").classList.toggle("hidden", !(kayak && !tilt && typeof DeviceOrientationEvent !== "undefined"));
+
     $("unit").textContent = kayak ? "strokes" : "steps";
     if (kayak) {
       if (tiltState === "off") enableTilt(false);
@@ -515,9 +517,8 @@
     setPedalIcons();
     $("tilt-howto").classList.toggle("hidden", !tilt);
     $("prac-pedals").classList.toggle("hidden", tilt);
-    $("use-tilt-howto").classList.toggle("hidden", !(kayak && !tilt && typeof DeviceOrientationEvent !== "undefined"));
+
     if (kayak && tiltState === "off") enableTilt(false);
-    if (kayak && tiltFallback() && !(st && st.practiced)) $("practice-msg").textContent = "No tilt here: tap LEFT, RIGHT to paddle!";
     renderTilt();
   }
 
@@ -534,10 +535,7 @@
     el.classList.add("pressed");
     const other = foot === "L" ? "R" : "L";
     const now = performance.now();
-    if (practice && mode === "kayak") {   // kayak without tilt: practise with alternate taps
-      if (foot !== tiltSide) { tiltSide = foot; paddleStroke(foot); }
-      return;
-    }
+    if (mode === "kayak") return;   // kayak: tilt only, buttons don't paddle
     const jumpMode = practice || atHurdle();
     if (!jumpMode) { downAt.L = downAt.R = 0; tap(foot, el); return; }
     if (held[other] || now - downAt[other] < JUMP_WINDOW) {
@@ -564,7 +562,7 @@
   }
 
   function tap(foot, el) {
-    if (phase !== "racing" || (st && st.place)) return;
+    if (phase !== "racing" || (st && st.place) || mode === "kayak") return;
     if (atHurdle()) {   // one foot at a hurdle: no step, you're stuck (the big screen shows a stumble)
       sendMove({ k: "step", f: foot }, false);
       showTrip();
@@ -613,11 +611,7 @@
   // Keyboard too, for testing on a laptop (press both arrows together to jump)
   document.addEventListener("keydown", (e) => {
     if (e.repeat) return;
-    if (mode === "kayak" && (phase === "racing" || phase === "howto") && !tiltFallback()) {   // laptop testing: arrows = tilts
-      const side = (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") ? "L" : (e.key === "ArrowRight" || e.key === "d" || e.key === "D") ? "R" : "";
-      if (side && side !== tiltSide) { tiltSide = side; paddleStroke(side); renderTilt(); }
-      return;
-    }
+    if (mode === "kayak") return;   // kayak: tilt only, no keys
     const practice = phase === "howto";
     const pre = practice ? "prac-" : "pedal-";
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") pedalDown("L", $(pre + "L"), practice);
