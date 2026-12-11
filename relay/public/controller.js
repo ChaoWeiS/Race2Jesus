@@ -634,6 +634,7 @@
   $("join-form").addEventListener("submit", (e) => {
     e.preventDefault();
     unlockAudio();
+    goFullscreen();
     keepAwake();
     const room = $("room").value.trim().toUpperCase();
     const name = $("name").value.trim();
@@ -664,6 +665,47 @@
     show("join");
   });
   $("msg-btn").addEventListener("click", () => { resetJoinButton(); show("join"); });
+
+  // ------------------------------------------- no zoom, full screen --
+  // Some phones ignore "user-scalable=no" (accessibility "force zoom", desktop-site mode),
+  // so stop the gestures themselves: two-finger pinch, Safari's gesture events, double-tap.
+  document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  for (const ev of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(ev, (e) => e.preventDefault());
+  document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
+  let lastTouchEnd = 0;
+  document.addEventListener("touchend", (e) => {
+    const now = Date.now();
+    if (now - lastTouchEnd < 350 && !(e.target.closest && e.target.closest("input"))) e.preventDefault();   // double-tap zoom
+    lastTouchEnd = now;
+  }, { passive: false });
+
+  // Full screen hides the address bar and the browser's buttons, so nothing gets pressed by accident.
+  // Browsers only allow it right after a tap, so we ask on JOIN and again on any tap if it was left.
+  function goFullscreen() {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req || document.fullscreenElement || document.webkitFullscreenElement) return;
+    try {
+      const p = req.call(el, { navigationUI: "hide" });
+      const lock = () => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock("portrait").catch(() => {}); } catch {} };
+      if (p && p.then) p.then(lock).catch(() => {}); else lock();
+    } catch {}
+  }
+  document.addEventListener("click", () => { if (session && wantConnection) goFullscreen(); }, true);
+
+  // "Desktop site" mode makes the page tiny and zoomable: point it out.
+  function checkDesktopMode() {
+    const touch = navigator.maxTouchPoints > 0;
+    const tooWide = window.innerWidth > 760 && window.screen && window.screen.width < 760;
+    $("desktop-tip").classList.toggle("hidden", !(touch && tooWide));
+  }
+  checkDesktopMode();
+  window.addEventListener("resize", checkDesktopMode);
+
+  // During a race, ask before the back gesture / swipe closes the page.
+  window.addEventListener("beforeunload", (e) => {
+    if (phase === "racing" || phase === "countdown" || phase === "howto") { e.preventDefault(); e.returnValue = ""; }
+  });
 
   // ------------------------------------------------------------ start --
   $("version").textContent = "version " + BUILD;

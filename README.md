@@ -110,6 +110,9 @@ finish (shown as REMOVED). They can scan the QR code to join the next game.
 | Phone | Tap the lit-up foot. Wrong foot = buzz and no step. Hurdles: press both when it says JUMP! Steps vibrate and make a sound. **LEAVE GAME** after a race removes you. |
 
 * People who join during a race wait at the start (**NEXT RACE**) and run in the next one.
+* Phones go **full screen** (and lock upright) when you tap JOIN, and pinch / double-tap zoom is
+  blocked, so nothing gets pressed by accident. If a phone shows everything tiny, its browser is in
+  "Desktop site" mode: the page says so. (iPhones don't allow full screen for web pages.)
 * If a phone loses signal or the page is refreshed, it rejoins in the same lane automatically.
   It shows **OFFLINE** on the big screen meanwhile.
 * If the big screen or the relay drops for a moment, everything reconnects to the same room.

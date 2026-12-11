@@ -18,14 +18,17 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100%; margin: 0; overscroll-behavior: none; }
+/* No pinch-zoom, double-tap zoom, pull-to-refresh or page scrolling: it's a game controller. */
+html, body, .screen { touch-action: none; }
+input { touch-action: manipulation; }
 body {
   font-family: var(--body);
   color: var(--ink);
   background: linear-gradient(180deg, var(--sky) 0%, #8fd3ff 55%, var(--grass) 55%, var(--grass-deep) 100%);
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: manipulation;
+  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -200,3 +203,6 @@ input:focus { outline: 4px solid var(--gold); }
 .tilt-msg:empty { display: none; }
 .tilt-enable { margin-top: 0; }
 .tilt-manual { background: none; border: none; font: inherit; font-weight: 800; font-size: 15px; color: var(--ink); text-decoration: underline; opacity: 0.75; padding: 4px; }
+
+.desktop-tip { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 20; background: var(--ink); color: #fff;
+  font-weight: 800; font-size: 15px; padding: 10px 14px; border-radius: 14px; text-align: center; }

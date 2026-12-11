@@ -1,0 +1,10 @@
+{
+  "name": "Jesus Run controller",
+  "short_name": "Jesus Run",
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#4cb3f5",
+  "theme_color": "#4cb3f5",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
