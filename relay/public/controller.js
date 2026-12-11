@@ -92,6 +92,14 @@
   const buzz = () => tone(110, 0.15, "square", 0.25);
   const beep = (go) => go ? tone(880, 0.45, "triangle", 0.6) : tone(520, 0.18, "triangle", 0.5);
   const jumpSound = () => tone(300, 0.3, "sine", 0.7, 950);
+  function splashSound() {   // paddle in the water: a short burst of filtered noise
+    if (!audio) return;
+    const len = Math.floor(audio.sampleRate * 0.2), b = audio.createBuffer(1, len, audio.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+    src.buffer = b; f.type = "bandpass"; f.frequency.value = 900 + Math.random() * 600; g.gain.value = 0.9;
+    src.connect(f).connect(g).connect(audio.destination); src.start();
+  }
   const tripSound = () => { tone(140, 0.25, "square", 0.35, 60); };
   const vibrate = (ms) => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 
@@ -186,7 +194,8 @@
 
     if (prevPhase === "countdown" && phase === "racing") { beep(true); vibrate(200); }
     if (phase === "howto" && prevPhase !== "howto") {
-      $("practice-msg").textContent = "Practice now: press BOTH!";
+      practiceStrokes = 0;
+      $("practice-msg").textContent = mode === "kayak" ? "Practice: tilt LEFT and RIGHT!" : "Practice now: press BOTH!";
       $("practice-msg").classList.remove("good");
     }
     if (phase !== "racing" || prevPhase !== "racing") {
@@ -208,12 +217,16 @@
     if (!st) return;
     switch (phase) {
       case "lobby":
-        $("wait-note").textContent = (mode === "hurdles" ? "Mode: HURDLES. " : "") +
+        $("wait-note").textContent = (mode === "hurdles" ? "Mode: HURDLES. " : mode === "kayak" ? "Mode: KAYAK. " : "") +
           ((st.rounds || 1) > 1 ? `Best of ${st.rounds}: lowest total time wins. ` : "") +
           (st.players > 1 ? `${st.players} runners ready. Waiting for the host to start…` : "Waiting for more runners…");
+        if (mode === "kayak" && tiltState === "off") enableTilt(false);
+        $("wait-emoji").textContent = mode === "kayak" ? "🛶" : "👟";
+        $("wait-tilt").classList.toggle("hidden", !(mode === "kayak" && tiltState === "need-permission"));
         show("wait");
         break;
       case "howto":
+        setupHowto();
         show("howto");
         break;
       case "countdown": {
@@ -236,6 +249,7 @@
         updateProgress();
         updatePedals();
         updateIdle();
+        updateRaceControls();
         show("race");
         break;
       case "finished":
@@ -341,6 +355,148 @@
     tripTimer = setTimeout(() => { $("trip-banner").classList.add("hidden"); updatePedals(); }, 900);
   }
 
+  // ------------------------------------------------------ kayak: tilt --
+  // Hold the phone upright and rock it left / right: each time it tips past TILT_DEG to the
+  // other side, that's a paddle stroke (sent to the big screen like a footstep).
+  const TILT_DEG = 18;
+  let tiltState = "off";      // off | need-permission | waiting | on | none (no sensor) | denied
+  let tiltVal = 0, tiltSide = "", practiceStrokes = 0, tiltListening = false;
+  let tiltMin = 999, tiltMax = -999, tiltOnAt = 0;   // to spot a sensor that never moves
+  const HURDLE_RULES = $("howto-rules").innerHTML;
+  const KAYAK_RULES = "<li>Hold your phone <b>upright</b>, like a paddle handle.</li>" +
+    "<li><b>Tilt LEFT</b>, then <b>RIGHT</b>, then LEFT… every tilt is a <b>paddle stroke</b>!</li>" +
+    "<li>Tilt faster to paddle faster!</li>";
+  const TILT_HTML = '<button class="btn btn-gold tilt-enable hidden">TAP TO TURN ON TILT</button>' +
+    '<div class="tilt-view"><div class="tilt-arrow tl">&#9664; TILT LEFT</div>' +
+    '<div class="tilt-phone"><div>&#128758;</div></div><div class="tilt-arrow tr">TILT RIGHT &#9654;</div></div>' +
+    '<div class="tilt-meter"><div class="tilt-zone l"></div><div class="tilt-zone r"></div><div class="tilt-needle"></div></div>' +
+    '<p class="tilt-msg"></p><button class="tilt-manual">Can\'t tilt? Use buttons instead</button>';
+  for (const id of ["tilt-race", "tilt-howto"]) {
+    $(id).innerHTML = TILT_HTML;
+    $(id).querySelector(".tilt-enable").addEventListener("click", () => { unlockAudio(); enableTilt(true); });
+    $(id).querySelector(".tilt-manual").addEventListener("click", () => { tiltState = "denied"; refreshTiltUi(); });
+  }
+  $("wait-tilt").addEventListener("click", () => { unlockAudio(); enableTilt(true); });
+
+  const needsPermission = () => typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function";
+  const isLandscape = () => window.innerWidth > window.innerHeight * 1.1;
+  const tiltFallback = () => tiltState === "none" || tiltState === "denied";
+
+  async function enableTilt(fromTap) {
+    if (tiltState === "on") return;
+    if (typeof DeviceOrientationEvent === "undefined") { tiltState = "none"; return refreshTiltUi(); }
+    // iPhone / iPad Safari only sends tilt readings after asking, and asking needs a tap.
+    if (fromTap && needsPermission()) {
+      try {
+        const r = await DeviceOrientationEvent.requestPermission();
+        if (r !== "granted") { tiltState = "denied"; return refreshTiltUi(); }
+      } catch { /* not allowed here: keep listening anyway */ }
+    }
+    // Android and most others: readings just start arriving once we listen.
+    if (!tiltListening) { window.addEventListener("deviceorientation", onOrient); tiltListening = true; }
+    if (tiltState === "waiting") return;
+    tiltState = "waiting";
+    refreshTiltUi();
+    setTimeout(() => {
+      if (tiltState !== "waiting") return;
+      // Nothing yet: on iPhone that means "tap to allow"; otherwise there's no sensor → tap buttons.
+      tiltState = needsPermission() && !fromTap ? "need-permission" : "none";
+      refreshTiltUi();
+    }, 1500);
+  }
+
+  function onOrient(e) {
+    if (e.gamma == null) return;
+    if (tiltFallback()) return;   // chose (or fell back to) buttons
+    if (tiltState !== "on") { tiltState = "on"; tiltOnAt = Date.now(); tiltMin = 999; tiltMax = -999; refreshTiltUi(); }
+    tiltVal = tiltVal * 0.4 + e.gamma * 0.6;
+    tiltMin = Math.min(tiltMin, e.gamma); tiltMax = Math.max(tiltMax, e.gamma);
+    if (mode === "kayak" && !isLandscape()) {
+      const side = tiltVal <= -TILT_DEG ? "L" : tiltVal >= TILT_DEG ? "R" : "";
+      if (side && side !== tiltSide) { tiltSide = side; paddleStroke(side); }
+    }
+    renderTilt();
+  }
+
+  function paddleStroke(side) {
+    if (phase === "howto") {
+      if (st && st.practiced) return;
+      practiceStrokes++;
+      splashSound(); vibrate(15);
+      if (practiceStrokes >= 4) practiceGood();
+      else $("practice-msg").textContent = `Nice! ${4 - practiceStrokes} more…`;
+      return;
+    }
+    if (phase !== "racing" || (st && st.place)) return;
+    sendMove({ k: "step", f: side }, true);
+    nextFoot = side === "L" ? "R" : "L";
+    localSteps++;
+    splashSound(); vibrate(15);
+    updateProgress();
+  }
+
+  // A sensor that reports exactly the same angle for 4 s while you're meant to be paddling
+  // is broken or fake (some tablets / laptops): switch to the tap buttons.
+  setInterval(() => {
+    if (mode !== "kayak" || tiltState !== "on" || (phase !== "racing" && phase !== "howto")) return;
+    if (Date.now() - tiltOnAt > 4000 && tiltMax - tiltMin < 2) { tiltState = "none"; refreshTiltUi(); }
+  }, 1000);
+
+  window.r2jDebug = () => ({ tiltState, tiltVal, tiltMin, tiltMax, mode, phase });
+
+  function renderTilt() {
+    const next = tiltSide === "L" ? "R" : tiltSide === "R" ? "L" : "";
+    const deg = Math.max(-45, Math.min(45, tiltVal));
+    let msg = "";
+    if (tiltState === "need-permission") msg = "Tap the button so your phone can feel the tilt.";
+    else if (tiltState === "waiting" || tiltState === "off") msg = "Tilt your phone…";
+    else if (tiltState === "on" && isLandscape()) msg = "Turn your phone UPRIGHT!";
+    for (const id of ["tilt-race", "tilt-howto"]) {
+      const w = $(id);
+      w.querySelector(".tilt-enable").classList.toggle("hidden", tiltState !== "need-permission");
+      w.querySelector(".tl").classList.toggle("on", next === "L" || next === "");
+      w.querySelector(".tr").classList.toggle("on", next === "R" || next === "");
+      w.querySelector(".tilt-needle").style.left = (50 + (deg / 45) * 46) + "%";
+      w.querySelector(".tilt-phone").style.transform = `rotate(${deg}deg)`;
+      w.querySelector(".tilt-msg").textContent = msg;
+    }
+  }
+
+  /** Which controls to show: tilt (kayak with a working sensor) or the tap buttons. */
+  function refreshTiltUi() {
+    renderTilt();
+    if (phase === "racing") updateRaceControls();
+    if (phase === "howto") setupHowto();
+    if (phase === "lobby") $("wait-tilt").classList.toggle("hidden", !(mode === "kayak" && tiltState === "need-permission"));
+  }
+
+  function updateRaceControls() {
+    const kayak = mode === "kayak";
+    const tilt = kayak && !tiltFallback();
+    $("tilt-race").classList.toggle("hidden", !tilt);
+    $("race-pedals").classList.toggle("hidden", tilt);
+    $("unit").textContent = kayak ? "strokes" : "steps";
+    if (kayak) {
+      if (tiltState === "off") enableTilt(false);
+      $("idle-banner").firstChild.textContent = "STILL THERE? KEEP PADDLING! ";
+      renderTilt();
+    } else {
+      $("idle-banner").firstChild.textContent = "STILL THERE? KEEP TAPPING! ";
+    }
+  }
+
+  function setupHowto() {
+    const kayak = mode === "kayak";
+    $("howto-title").textContent = kayak ? "KAYAK RACE!" : "HURDLES!";
+    $("howto-rules").innerHTML = kayak ? KAYAK_RULES : HURDLE_RULES;
+    const tilt = kayak && !tiltFallback();
+    $("tilt-howto").classList.toggle("hidden", !tilt);
+    $("prac-pedals").classList.toggle("hidden", tilt);
+    if (kayak && tiltState === "off") enableTilt(false);
+    if (kayak && tiltFallback() && !(st && st.practiced)) $("practice-msg").textContent = "No tilt here: tap LEFT, RIGHT to paddle!";
+    renderTilt();
+  }
+
   // ----------------------------------------------------------- pedals --
   // Each foot press goes through here. At a hurdle (or on the practice screen) we wait up
   // to JUMP_WINDOW ms for the other foot: both = JUMP, only one = a normal tap (trips you).
@@ -354,6 +510,10 @@
     el.classList.add("pressed");
     const other = foot === "L" ? "R" : "L";
     const now = performance.now();
+    if (practice && mode === "kayak") {   // kayak without tilt: practise with alternate taps
+      if (foot !== tiltSide) { tiltSide = foot; paddleStroke(foot); }
+      return;
+    }
     const jumpMode = practice || atHurdle();
     if (!jumpMode) { downAt.L = downAt.R = 0; tap(foot, el); return; }
     if (held[other] || now - downAt[other] < JUMP_WINDOW) {
@@ -394,7 +554,7 @@
     sendMove({ k: "step", f: foot }, true);
     nextFoot = foot === "L" ? "R" : "L";
     localSteps++;
-    stepSound();
+    if (mode === "kayak") splashSound(); else stepSound();
     vibrate(12);
     updatePedals();
     updateProgress();
@@ -412,7 +572,7 @@
 
   function practiceGood() {
     const m = $("practice-msg");
-    m.textContent = "Nice jump! You're ready!";
+    m.textContent = mode === "kayak" ? "Nice paddling! You're ready!" : "Nice jump! You're ready!";
     m.classList.remove("good"); void m.offsetWidth; m.classList.add("good");
     jumpSound(); vibrate(40);
     if (!(st && st.practiced)) sendToHost({ k: "practice" });
@@ -429,6 +589,11 @@
   // Keyboard too, for testing on a laptop (press both arrows together to jump)
   document.addEventListener("keydown", (e) => {
     if (e.repeat) return;
+    if (mode === "kayak" && (phase === "racing" || phase === "howto") && !tiltFallback()) {   // laptop testing: arrows = tilts
+      const side = (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") ? "L" : (e.key === "ArrowRight" || e.key === "d" || e.key === "D") ? "R" : "";
+      if (side && side !== tiltSide) { tiltSide = side; paddleStroke(side); renderTilt(); }
+      return;
+    }
     const practice = phase === "howto";
     const pre = practice ? "prac-" : "pedal-";
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") pedalDown("L", $(pre + "L"), practice);

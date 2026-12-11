@@ -21,7 +21,19 @@ const MAX_STEPS_PER_SEC := 20.0  # sustained tapping faster than this is a cheat
 const STEP_BURST := 8.0          # …but taps that arrive bunched up (slow frame, Wi-Fi hiccup) still count
 const LOBBY_DROP_GRACE := 20.0   # seconds an offline player keeps their spot in the lobby
 const SETTINGS_PATH := "user://settings.cfg"
-const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"]]
+const MODES := [["SPRINT", "sprint"], ["HURDLES", "hurdles"], ["KAYAK", "kayak"]]
+const HOWTO := {   # instructions screen before the first race (modes not listed start straight away)
+	"hurdles": {"title": "HURDLES!", "rules": [
+		"Tap LEFT, RIGHT, LEFT, RIGHT to run.",
+		"At a hurdle, press BOTH buttons at the same time to JUMP!",
+		"Tap just one foot at a hurdle and you TRIP and stay STUCK until you press both!"],
+		"practice": "Try it on your phone now! Practice jumps:", "done": "JUMPED!"},
+	"kayak": {"title": "KAYAK RACE!", "rules": [
+		"Hold your phone upright, like a paddle handle.",
+		"TILT it LEFT, then RIGHT, then LEFT… every tilt is a paddle stroke!",
+		"Tilt faster to paddle faster. First boat to reach Jesus wins!"],
+		"practice": "Try it on your phone now! Practice paddling:", "done": "PADDLED!"},
+}
 const HOWTO_TIME := 20.0         # seconds the hurdles instructions stay up (host can skip)
 const TRIP_FX_MS := 350          # at most one stumble animation/sound this often
 const HURDLE_PAIR_MS := 300      # LEFT + RIGHT arriving this close together at a hurdle = a jump
@@ -133,6 +145,10 @@ var results_btn: Button
 var howto_card: Control
 var howto_timer: Label
 var howto_practice: HFlowContainer
+var howto_title: Label
+var howto_rules: Array[Label] = []
+var howto_prac_label: Label
+var howto_demo: HowtoDemo
 var big_label: Label
 var results_card: Control
 var results_grid: GridContainer
@@ -144,6 +160,8 @@ var offline_banner: Label
 var _web_play_base := ""   # GitHub Pages: phones open <this>?room=…&relay=… (served next to the big screen)
 var _sfx := {}
 var _step_players: Array[AudioStreamPlayer] = []
+var _step_sfx: AudioStream
+var _splash_sfx: AudioStream
 
 
 # =============================================================== setup ===
@@ -286,9 +304,11 @@ func _load_sfx() -> void:
 		add_child(p)
 		_sfx[n] = p
 	_sfx["cheer"].volume_db = -4.0
+	_step_sfx = load("res://assets/sfx/step.wav")
+	_splash_sfx = load("res://assets/sfx/splash.wav")
 	for i in 8:
 		var p := AudioStreamPlayer.new()
-		p.stream = load("res://assets/sfx/step.wav")
+		p.stream = _step_sfx
 		p.volume_db = -9.0
 		add_child(p)
 		_step_players.append(p)
@@ -304,6 +324,7 @@ func _play(n: String, pitch := 1.0) -> void:
 func _play_step() -> void:
 	for p in _step_players:
 		if not p.playing:
+			p.stream = _splash_sfx if race_mode == "kayak" else _step_sfx
 			p.pitch_scale = randf_range(0.85, 1.25)
 			p.play()
 			return
@@ -615,14 +636,14 @@ func _build_howto_card(root: Control) -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 10)
 	howto_card.add_child(col)
-	var t := UI.label("HURDLES!", 80, UI.GOLD, true, 14)
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(t)
+	howto_title = UI.label("HURDLES!", 80, UI.GOLD, true, 14)
+	howto_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(howto_title)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 30)
 	col.add_child(row)
-	var demo := HowtoDemo.new()
-	row.add_child(demo)
+	howto_demo = HowtoDemo.new()
+	row.add_child(howto_demo)
 	var rules := VBoxContainer.new()
 	rules.add_theme_constant_override("separation", 16)
 	rules.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -640,12 +661,13 @@ func _build_howto_card(root: Control) -> void:
 		num.add_child(UI.label(line[0], 34, UI.INK))
 		r.add_child(num)
 		var l := UI.label(line[1], 30, UI.INK, true)
+		howto_rules.append(l)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.custom_minimum_size.x = 330
 		r.add_child(l)
 		rules.add_child(r)
-	var prac := UI.label("Try it on your phone now! Practice jumps:", 26, UI.INK, false)
-	col.add_child(prac)
+	howto_prac_label = UI.label("Try it on your phone now! Practice jumps:", 26, UI.INK, false)
+	col.add_child(howto_prac_label)
 	howto_practice = HFlowContainer.new()
 	howto_practice.add_theme_constant_override("h_separation", 10)
 	howto_practice.add_theme_constant_override("v_separation", 8)
@@ -663,6 +685,12 @@ func _build_howto_card(root: Control) -> void:
 
 
 func _refresh_howto() -> void:
+	var info: Dictionary = HOWTO.get(race_mode, HOWTO["hurdles"])
+	howto_title.text = info.title
+	for i in howto_rules.size():
+		howto_rules[i].text = info.rules[i]
+	howto_prac_label.text = info.practice
+	howto_demo.kind = race_mode
 	for c in howto_practice.get_children():
 		c.queue_free()
 	for p in _players_sorted_by_order():
@@ -673,7 +701,7 @@ func _refresh_howto() -> void:
 		sb.set_content_margin_all(4)
 		sb.content_margin_left = 16
 		sb.content_margin_right = 16
-		var txt := (p.name + "  JUMPED!") if p.practiced else p.name
+		var txt := (p.name + "  " + str(info.done)) if p.practiced else p.name
 		chip.add_child(UI.label(txt, 24, UI.INK))
 		chip.modulate.a = 1.0 if p.practiced else 0.6
 		howto_practice.add_child(chip)
@@ -690,6 +718,11 @@ func _set_mode(m: String) -> void:
 	race_mode = m
 	for i in mode_btns.size():
 		mode_btns[i].set_pressed_no_signal(str(MODES[i][1]) == m)
+	var kayak := m == "kayak"
+	background.set_water(kayak)
+	jesus.on_water = kayak
+	for p in players.values():
+		p.runner.set_vehicle("kayak" if kayak else "run")
 	_broadcast_state()
 
 
@@ -943,8 +976,8 @@ func _start_countdown() -> void:
 	end_timer = -1.0
 	_hug_queue.clear()
 	_make_hurdles()
-	if race_mode == "hurdles":
-		_set_phase(Phase.HOWTO)   # explain jumping first; phones get a practice button
+	if HOWTO.has(race_mode):
+		_set_phase(Phase.HOWTO)   # explain the twist first; phones get a practice go
 	else:
 		_begin_countdown()
 
@@ -1181,7 +1214,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_add_bot()
 			KEY_M:
 				if phase == Phase.LOBBY:
-					_set_mode("hurdles" if race_mode == "sprint" else "sprint")
+					var ids := MODES.map(func(m) -> String: return str(m[1]))
+					_set_mode(ids[(ids.find(race_mode) + 1) % ids.size()])
 
 
 ## "Still there?": once someone has finished (or after a long time), a runner who stops tapping
@@ -1279,6 +1313,7 @@ func _add_player(pid: String, p_name: String, is_bot := false) -> Player:
 	p.bot_rate = randf_range(4.5, 8.0)
 	p.runner = Runner.new()
 	p.runner.setup(p.name, p.color)
+	p.runner.set_vehicle("kayak" if race_mode == "kayak" else "run")
 	track.add_child(p.runner)
 	var racing := phase == Phase.HOWTO or phase == Phase.COUNTDOWN or phase == Phase.RACING or phase == Phase.FINISHED
 	p.in_race = false
@@ -1496,7 +1531,7 @@ func _try_step(p: Player, foot: String) -> bool:
 	p.last_step_ms = now
 	p.last_foot = foot
 	p.steps += 1
-	p.runner.step()
+	p.runner.step(foot)
 	p.runner.target_x = _x_for(p.steps)
 	_play_step()
 	_standings_dirty = true

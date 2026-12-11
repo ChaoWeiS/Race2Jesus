@@ -5,6 +5,7 @@ extends Control
 
 const LOOP := 3.2
 var color := Color("4d96ff")
+var kind := "hurdles"   # "hurdles" or "kayak"
 var _t := 0.0
 
 
@@ -18,6 +19,9 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if kind == "kayak":
+		_draw_kayak()
+		return
 	var w := size.x
 	var ground := 235.0
 	var hurdle_x := w * 0.58
@@ -80,3 +84,40 @@ func _text_center(text: String, baseline_center: Vector2, size_px: int, col: Col
 	var f := UI.display_font
 	var tw := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
 	draw_string(f, baseline_center - Vector2(tw * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, col)
+
+
+## Kayak: a phone rocking left / right next to a boat that paddles forward on each tilt.
+func _draw_kayak() -> void:
+	var w := size.x
+	var water_y := 200.0
+	draw_rect(Rect2(0, water_y, w, 60), Color("3fa7e0"))
+	for i in 6:
+		draw_arc(Vector2(fmod(i * 110.0 + _t * 40.0, w), water_y + 30), 16, PI * 1.15, PI * 1.85, 8, Color(1, 1, 1, 0.5), 3.0)
+	var stroke := int(_t / 0.4)                       # a tilt every 0.4 s
+	var left := stroke % 2 == 0
+	var k := fmod(_t, 0.4) / 0.4
+	var ang := (-0.45 if left else 0.45) * sin(minf(k * 2.0, 1.0) * PI * 0.5)
+	# phone
+	var pc := Vector2(130, 110)
+	draw_set_transform(pc, ang, Vector2.ONE)
+	draw_rect(Rect2(-42, -78, 84, 156), UI.INK)
+	draw_rect(Rect2(-35, -68, 70, 136), Color("9fd3ff"))
+	draw_circle(Vector2(0, 66), 4, Color("9fd3ff"))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_text_center("TILT LEFT" if left else "TILT RIGHT", Vector2(130, 228), 28, UI.RED)
+	# boat moving across, paddle switching sides
+	var bx := lerpf(280.0, w - 70.0, _t / LOOP)
+	var o := Vector2(bx, water_y + 6)
+	var hull := PackedVector2Array([o + Vector2(-80, -18), o + Vector2(-46, -12), o + Vector2(46, -12), o + Vector2(84, -20), o + Vector2(44, 10), o + Vector2(-44, 10)])
+	draw_rect(Rect2(o + Vector2(-12, -60), Vector2(24, 46)), UI.INK)
+	draw_rect(Rect2(o + Vector2(-9, -57), Vector2(18, 40)), color.lerp(Color.WHITE, 0.4))
+	draw_circle(o + Vector2(2, -72), 16, UI.INK)
+	draw_circle(o + Vector2(2, -72), 13, Color("f5d0b0"))
+	var pa := 0.75 if left else -0.75
+	var d := Vector2(cos(pa), sin(pa)) * 58.0
+	var hands := o + Vector2(8, -40)
+	draw_line(hands - d, hands + d, UI.INK, 8.0)
+	draw_line(hands - d, hands + d, Color("c98a4b"), 4.0)
+	draw_colored_polygon(hull, color)
+	draw_polyline(hull + PackedVector2Array([hull[0]]), UI.INK, 4.0)
+	draw_rect(Rect2(o.x - 60, o.y + 2, 120, 12), Color("3fa7e0", 0.8))

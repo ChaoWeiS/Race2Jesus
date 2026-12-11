@@ -75,4 +75,10 @@ for k in range(5):
     clatter[i0:i0 + len(seg)] += tone(rng.uniform(700, 1100), 0.05, "square") * np.exp(-seg * 60) * (0.6 - 0.1 * k)
 save("trip.wav", bonk + clatter * 0.5, 0.6)
 
+# splash: paddle dipping into water (filtered noise burst + a low "plop")
+d = 0.28; tt = t(d)
+n = rng.normal(0, 1, len(tt))
+splash = (lowpass(n, 2) - lowpass(n, 18)) * np.exp(-tt * 14) + tone(np.linspace(220, 90, len(tt)), d) * np.exp(-tt * 30) * 0.5
+save("splash.wav", splash, 0.5)
+
 print("ok", sorted(os.listdir(OUT)))

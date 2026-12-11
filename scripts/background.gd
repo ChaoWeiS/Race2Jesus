@@ -2,7 +2,8 @@ extends Node2D
 ## Sky, clouds, hills, the running track, the start line and the finish line.
 
 var lane_ys: Array[float] = []
-var glow := 0.0          # extra golden glow around Jesus (pulses on hugs)
+var glow := 0.0
+var water := false       # kayak race: the track becomes a river          # extra golden glow around Jesus (pulses on hugs)
 var _clouds: Array = []
 var _t := 0.0
 var _hill_far := PackedVector2Array()
@@ -32,6 +33,11 @@ func _hill(base: float, amp: float, freq: float, phase: float) -> PackedVector2A
 		x += 24.0
 	pts.append(Vector2(Layout.W, Layout.HORIZON_Y + 10))
 	return pts
+
+
+func set_water(w: bool) -> void:
+	water = w
+	queue_redraw()
 
 
 func set_lanes(ys: Array[float]) -> void:
@@ -75,7 +81,13 @@ func _draw() -> void:
 		if i % 2 == 0:
 			draw_rect(Rect2(0, Layout.HORIZON_Y + i * 50, Layout.W, 25), Color(1, 1, 1, 0.04))
 
-	# --- running track
+	if water:
+		_draw_river()
+	else:
+		_draw_running_track()
+
+
+func _draw_running_track() -> void:
 	var top := Layout.TRACK_TOP
 	var bottom := Layout.TRACK_BOTTOM
 	var track_rect := Rect2(40, top, Layout.W - 80, bottom - top)
@@ -100,7 +112,57 @@ func _draw() -> void:
 	draw_rect(Rect2(Layout.START_X - 6, top + 14, 12, bottom - top - 18), Color.WHITE)
 	_text_center("START", Vector2(Layout.START_X, top - 6), 34, Color.WHITE)
 	_text_center("READY", Vector2((40 + Layout.START_X) * 0.5, top - 6), 26, Color(1, 1, 1, 0.75))
+	_draw_finish(top, bottom)
 
+
+## Kayak race: a river with lane ropes (buoys), a wooden jetty at the start.
+func _draw_river() -> void:
+	var top := Layout.TRACK_TOP
+	var bottom := Layout.TRACK_BOTTOM
+	# sandy banks
+	draw_rect(Rect2(0, top - 6, Layout.W, 18), Color("e9d39a"))
+	draw_rect(Rect2(0, bottom - 10, Layout.W, 16), Color("e9d39a"))
+	# water, darker further away
+	draw_polygon(
+		PackedVector2Array([Vector2(0, top + 10), Vector2(Layout.W, top + 10), Vector2(Layout.W, bottom - 8), Vector2(0, bottom - 8)]),
+		PackedColorArray([Color("2f8fd0"), Color("2f8fd0"), Color("4fb5ea"), Color("4fb5ea")]))
+	# drifting wave squiggles
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for i in 70:
+		var wx := fmod(rng.randf_range(0, Layout.W) + _t * rng.randf_range(12, 30), Layout.W + 60) - 30
+		var wy := rng.randf_range(top + 24, bottom - 20)
+		var ww := rng.randf_range(14, 30)
+		draw_arc(Vector2(wx, wy), ww, PI * 1.15, PI * 1.85, 8, Color(1, 1, 1, 0.35), 3.0)
+	# lane ropes with buoys, halfway between boats
+	var ys := lane_ys if lane_ys.size() > 0 else Layout.lane_ys(6)
+	if ys.size() > 1:
+		for i in range(ys.size() - 1):
+			var y := (ys[i] + ys[i + 1]) * 0.5 + 8.0
+			draw_line(Vector2(40, y), Vector2(Layout.W - 40, y), Color(1, 1, 1, 0.5), 2.0)
+			var x := 60.0
+			var k := 0
+			while x < Layout.W - 40:
+				draw_circle(Vector2(x, y), 6.0, UI.INK)
+				draw_circle(Vector2(x, y), 4.5, UI.RED if k % 2 == 0 else Color.WHITE)
+				x += 34.0
+				k += 1
+	# wooden jetty before the start
+	var jetty := Rect2(0, top + 10, Layout.START_X - 40, bottom - top - 18)
+	draw_rect(Rect2(jetty.position + Vector2(0, 6), jetty.size), Color(0, 0, 0, 0.15))
+	draw_rect(jetty, Color("b9834f"))
+	var px := jetty.position.x + 18.0
+	while px < jetty.end.x:
+		draw_line(Vector2(px, jetty.position.y), Vector2(px, jetty.end.y), Color("8a5a30"), 3.0)
+		px += 36.0
+	# start line: floating rope + flags
+	draw_rect(Rect2(Layout.START_X - 5, top + 10, 10, bottom - top - 18), Color(1, 1, 1, 0.85))
+	_text_center("START", Vector2(Layout.START_X, top - 8), 34, Color.WHITE)
+	_text_center("JETTY", Vector2((40 + Layout.START_X) * 0.5 - 20, top - 8), 26, Color(1, 1, 1, 0.75))
+	_draw_finish(top + 4, bottom - 8)
+
+
+func _draw_finish(top: float, bottom: float) -> void:
 	# finish line: checkered strip + banner
 	var sq := 16.0
 	var y0 := top + 14
@@ -111,7 +173,7 @@ func _draw() -> void:
 			draw_rect(Rect2(Layout.FINISH_X - sq + col * sq, y0, sq, minf(sq, bottom - 4 - y0)), c)
 		y0 += sq
 		row += 1
-	_draw_banner(Vector2(Layout.FINISH_X, top - 26))
+	_draw_banner(Vector2(Layout.FINISH_X, Layout.TRACK_TOP - 26))
 
 
 func _draw_rays(center: Vector2, pulse: float) -> void:

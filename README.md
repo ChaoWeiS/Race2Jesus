@@ -87,9 +87,15 @@ runner who stops tapping gets a big red **5-second countdown** on the TV and on 
 tap cancels it, and stopping again starts it again. At 0 they're taken out of the race so it can
 finish (shown as REMOVED). They can scan the QR code to join the next game.
 
-**Two modes** (pick in the lobby):
+**Three modes** (pick in the lobby, or press M to cycle):
 
 * **SPRINT**: tap LEFT, RIGHT, LEFT, RIGHT. First to Jesus wins.
+* **KAYAK**: the track becomes a river and everyone gets a canoe. Hold the phone **upright** and
+  **tilt it left, right, left…**: each tilt is a paddle stroke. Jesus waits on the water at the finish.
+  An instructions screen with a tilt practice comes first. On iPhones, tap **TURN ON TILT** (Safari
+  asks permission). Phones without a tilt sensor, or anyone who taps **"Can't tilt? Use buttons
+  instead"**, paddle with LEFT/RIGHT taps. (Tilt needs the https page, so use GitHub Pages or a
+  hosted relay; on a local `http://` relay phones use the buttons.)
 * **HURDLES**: same, but every runner's lane has hurdles (about one every 10 steps).
   At a hurdle the phone flashes **JUMP!** and both buttons turn gold: press **both at the
   same time** (within a quarter of a second) to leap over. Tapping only one foot at a hurdle

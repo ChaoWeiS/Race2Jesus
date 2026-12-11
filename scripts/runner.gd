@@ -22,6 +22,11 @@ var waiting := false      # joined mid-race: runs in the next race
 var waiting_text := "NEXT RACE"
 var note_override := ""   # e.g. "REMOVED"
 var idle_left := 0        # > 0: "move or be removed" countdown shown above the runner
+var vehicle := "run"      # "run" (sprite on foot) or "kayak" (drawn canoe + paddler)
+var _paddle_ang := 0.0
+var _paddle_target := 0.6
+var _splashes: Array = [] # [pos, vel, life] droplets from the paddle
+var _bob_phase := randf() * TAU
 var follow_speed := 9.0
 
 var _body: Node2D
@@ -63,16 +68,42 @@ func place_at(x: float, y: float) -> void:
 	target_y = y
 
 
-## Called for every accepted footstep.
-func step() -> void:
-	_set_frame(1 - _frame)
+## Called for every accepted footstep (or paddle stroke in the kayak race).
+func step(foot := "") -> void:
 	_run_timer = 0.3
+	if vehicle == "kayak":
+		var left := foot == "L" if foot != "" else _paddle_target < 0.0
+		_paddle_target = 0.75 if left else -0.75
+		_splash()
+		return
+	_set_frame(1 - _frame)
 	_squash = 0.12
 
 
 func hop(power := 520.0) -> void:
+	if vehicle == "kayak":
+		_squash = 0.12   # boats don't jump; a little bounce on the water instead
+		return
 	if _hop <= 0.5:
 		_hop_v = power
+
+
+func set_vehicle(v: String) -> void:
+	vehicle = v
+	if _body:
+		_body.visible = v != "kayak"
+	queue_redraw()
+
+
+func _splash() -> void:
+	var s := height / 200.0
+	var tip := Vector2(cos(_paddle_target), sin(_paddle_target)) * 55.0 * s
+	if tip.y < 0.0:
+		tip = -tip
+	var at := Vector2(8.0 * s, -42.0 * s) + tip
+	at.y = maxf(at.y, -2.0)
+	for i in 6:
+		_splashes.append([at + Vector2(randf_range(-6, 6), 0), Vector2(randf_range(-90, 40), randf_range(-220, -110)) * s, 0.55])
 
 
 ## Hurdles: big leap (the caller moves target_x past the hurdle).
@@ -161,6 +192,13 @@ func _process(delta: float) -> void:
 		hop(randf_range(300.0, 480.0))
 
 	_squash = move_toward(_squash, 0.0, delta * 1.2)
+	if vehicle == "kayak":
+		_paddle_ang = lerpf(_paddle_ang, _paddle_target, 1.0 - exp(-14.0 * delta))
+		for sp in _splashes:
+			sp[0] += sp[1] * delta
+			sp[1].y += 900.0 * delta
+			sp[2] -= delta
+		_splashes = _splashes.filter(func(sp) -> bool: return sp[2] > 0.0)
 	var lean := 0.1 if (_run_timer > 0.0 or absf(dx) > 6.0) else 0.0
 	if _trip_t > 0.0:
 		_trip_t -= delta
@@ -173,6 +211,73 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var s := height / 200.0
+	var top_h := height
+	if vehicle == "kayak":
+		_draw_kayak(s)
+		top_h = 92.0 * s
+	else:
+		_draw_shadow(s)
+	_draw_labels(s, top_h)
+
+
+func _draw_kayak(s: float) -> void:
+	var moving := absf(target_x - position.x) > 3.0
+	var bob := sin(_t * 2.4 + _bob_phase) * 2.5 * s - _squash * 10.0 * s
+	var water := Color("3fa7e0")
+	# ripple ring + wake behind the boat
+	draw_set_transform(Vector2(0, 6.0 * s), 0.0, Vector2(1.0, 0.22))
+	draw_circle(Vector2.ZERO, 92.0 * s, Color(1, 1, 1, 0.18))
+	draw_circle(Vector2.ZERO, 80.0 * s, Color(color, 0.35 if connected else 0.15))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if moving or _run_timer > 0.0:
+		for i in 3:
+			var wx := -88.0 * s - i * 22.0 * s - fmod(_t * 60.0, 22.0) * s
+			draw_arc(Vector2(wx, 4.0 * s), 9.0 * s, PI * 1.1, PI * 1.9, 8, Color(1, 1, 1, 0.7 - i * 0.2), 3.0)
+	var o := Vector2(0, bob)
+	var body_col := color if connected else Color(0.6, 0.6, 0.6)
+	# paddler (drawn before the hull so the boat covers the legs)
+	var torso := Rect2(o + Vector2(-13, -60) * s, Vector2(26, 46) * s)
+	draw_rect(torso.grow(3.0), UI.INK)
+	draw_rect(torso, body_col.lerp(Color.WHITE, 0.45))
+	draw_rect(Rect2(o + Vector2(-13, -32) * s, Vector2(26, 10) * s), UI.GOLD)   # life jacket band
+	var head := o + Vector2(2, -74) * s
+	draw_circle(head, 15.0 * s + 3.0, UI.INK)
+	draw_circle(head, 15.0 * s, Color("f5d0b0"))
+	draw_arc(head, 15.0 * s, PI * 1.05, TAU * 0.98, 12, body_col, 8.0 * s)       # cap in team colour
+	draw_circle(head + Vector2(7, -1) * s, 2.6 * s, UI.INK)
+	# double-bladed paddle
+	var hands := o + Vector2(8, -42) * s
+	var dir := Vector2(cos(_paddle_ang), sin(_paddle_ang)) * 58.0 * s
+	draw_line(hands - dir, hands + dir, UI.INK, 9.0 * s)
+	draw_line(hands - dir, hands + dir, Color("c98a4b"), 5.0 * s)
+	for end in [hands - dir, hands + dir]:
+		draw_set_transform(end, _paddle_ang, Vector2(1.0, 0.45))
+		draw_circle(Vector2.ZERO, 13.0 * s + 3.0, UI.INK)
+		draw_circle(Vector2.ZERO, 13.0 * s, UI.GOLD)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	draw_circle(hands, 5.5 * s, Color("f5d0b0"))
+	# hull
+	var half := 78.0 * s
+	var hull := PackedVector2Array([
+		o + Vector2(-half - 10.0 * s, -18.0 * s), o + Vector2(-half * 0.6, -14.0 * s), o + Vector2(half * 0.6, -14.0 * s),
+		o + Vector2(half + 14.0 * s, -20.0 * s), o + Vector2(half * 0.55, 10.0 * s), o + Vector2(-half * 0.55, 10.0 * s)])
+	var outline := PackedVector2Array()
+	var c := o + Vector2(0, -4.0 * s)
+	for pt in hull:
+		outline.append(c + (pt - c) * 1.0 + (pt - c).normalized() * 4.0)
+	draw_colored_polygon(outline, UI.INK)
+	draw_colored_polygon(hull, body_col)
+	draw_line(o + Vector2(-half * 0.6, -10.0 * s), o + Vector2(half * 0.6, -10.0 * s), Color(1, 1, 1, 0.6), 4.0 * s)
+	# water over the bottom of the hull
+	var line_y := 2.0 * s
+	draw_rect(Rect2(-half * 0.75, line_y, half * 1.5, 14.0 * s), Color(water, 0.75))
+	draw_line(Vector2(-half * 0.8, line_y), Vector2(half * 0.8, line_y), Color(1, 1, 1, 0.55), 2.5)
+	# splashes
+	for sp in _splashes:
+		draw_circle(sp[0], 4.5 * s * clampf(sp[2] / 0.55, 0.3, 1.0) + 1.0, Color(1, 1, 1, 0.9))
+
+
+func _draw_shadow(s: float) -> void:
 	# coloured shadow under the feet
 	var shadow_w := 60.0 * s * (1.0 - clampf(_hop / 300.0, 0.0, 0.5))
 	draw_set_transform(Vector2(0, 2), 0.0, Vector2(1.0, 0.32))
@@ -180,13 +285,15 @@ func _draw() -> void:
 	draw_circle(Vector2.ZERO, shadow_w, Color(color, 0.85 if connected else 0.3))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+
+func _draw_labels(s: float, top_h: float) -> void:
 	# name tag above the head
 	var font := UI.display_font
 	var size := int(clampf(30.0 * s, 18.0, 30.0))
 	var text := player_name
 	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	var tag_h := size + 12.0
-	var tag_y := -height - tag_h - 6.0 - _hop * s
+	var tag_y := -top_h - tag_h - 6.0 - _hop * s
 	var r := Rect2(-tw * 0.5 - 14.0, tag_y, tw + 28.0, tag_h)
 	var tag_col := color if connected else Color(0.6, 0.6, 0.6)
 	draw_rect(Rect2(r.position + Vector2(0, 4), r.size), UI.INK)

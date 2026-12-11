@@ -177,3 +177,26 @@ input:focus { outline: 4px solid var(--gold); }
   box-shadow: 0 6px 0 var(--ink); animation: pulse 0.5s ease-in-out infinite alternate;
 }
 .idle-banner span { display: inline-block; min-width: 1.2em; font-size: 1.3em; color: var(--gold); }
+
+/* ---- kayak: tilt to paddle ---- */
+.tilt-host { flex: 1; width: 100%; max-width: 560px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.tilt-view { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tilt-arrow {
+  font-family: var(--display); font-size: clamp(18px, 6vw, 26px); color: rgba(31,42,68,0.45);
+  background: #dfe6ef; border: 4px solid var(--ink); border-radius: 20px; padding: 14px 10px; width: 30%; text-align: center;
+  box-shadow: 0 6px 0 var(--ink); transition: background 120ms, transform 120ms;
+}
+.tilt-arrow.on { background: var(--player); color: var(--ink); transform: scale(1.06); animation: glow 0.5s ease-in-out infinite alternate; }
+.tilt-phone {
+  width: 32%; aspect-ratio: 9 / 16; max-height: 42vh; background: var(--ink); border-radius: 22px; padding: 8px;
+  display: flex; align-items: center; justify-content: center; transition: transform 60ms linear;
+}
+.tilt-phone div { width: 100%; height: 100%; background: #9fd3ff; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 48px; }
+.tilt-meter { position: relative; width: 100%; height: 30px; border: 4px solid var(--ink); border-radius: 999px; background: #fff; overflow: hidden; }
+.tilt-zone { position: absolute; top: 0; bottom: 0; width: 30%; background: rgba(255,201,60,0.55); }
+.tilt-zone.l { left: 0; } .tilt-zone.r { right: 0; }
+.tilt-needle { position: absolute; top: -2px; bottom: -2px; width: 10px; margin-left: -5px; left: 50%; background: var(--ink); border-radius: 6px; }
+.tilt-msg { margin: 0; font-weight: 900; font-size: 18px; text-align: center; color: var(--ink); background: rgba(255,255,255,0.8); padding: 6px 14px; border-radius: 14px; }
+.tilt-msg:empty { display: none; }
+.tilt-enable { margin-top: 0; }
+.tilt-manual { background: none; border: none; font: inherit; font-weight: 800; font-size: 15px; color: var(--ink); text-decoration: underline; opacity: 0.75; padding: 4px; }

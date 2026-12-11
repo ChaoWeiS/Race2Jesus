@@ -10,6 +10,7 @@ var height := 270.0
 var home_y := 650.0
 var target_y := 650.0
 var celebrating := false
+var on_water := false     # kayak race: Jesus walks on the water
 
 var _body: Node2D
 var _sprite: Sprite2D
@@ -70,6 +71,12 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if on_water:   # ripples spreading out from his feet
+		draw_set_transform(Vector2(0, 2), 0.0, Vector2(1.0, 0.25))
+		for i in 3:
+			var k := fmod(_t * 0.6 + i / 3.0, 1.0)
+			draw_arc(Vector2.ZERO, 50.0 + 110.0 * k, 0, TAU, 40, Color(1, 1, 1, 0.6 * (1.0 - k)), 5.0)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# golden ground glow + shadow
 	draw_set_transform(Vector2(0, 2), 0.0, Vector2(1.0, 0.3))
 	draw_circle(Vector2.ZERO, 120.0 + 30.0 * _halo, Color(1.0, 0.85, 0.3, 0.35 + 0.3 * _halo))
