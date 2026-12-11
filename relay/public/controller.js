@@ -209,6 +209,7 @@
     switch (phase) {
       case "lobby":
         $("wait-note").textContent = (mode === "hurdles" ? "Mode: HURDLES. " : "") +
+          ((st.rounds || 1) > 1 ? `Best of ${st.rounds}: lowest total time wins. ` : "") +
           (st.players > 1 ? `${st.players} runners ready. Waiting for the host to start…` : "Waiting for more runners…");
         show("wait");
         break;
@@ -234,6 +235,7 @@
         if (st.place) { renderDone(); break; }
         updateProgress();
         updatePedals();
+        updateIdle();
         show("race");
         break;
       case "finished":
@@ -245,18 +247,57 @@
 
   function renderDone() {
     const place = st.place || 0;
-    $("done-place").textContent = place ? `${ordinal(place)} place!` : "Race over";
-    $("done-emoji").textContent = place === 1 ? "🏆" : place ? "🤗" : "🏁";
-    $("done-note").textContent = phase === "finished" ? "Race over! Look at the big screen." : "Waiting for the others…";
-    // LEAVE only once the whole race is over, and not tappable straight away, so a last
+    const rounds = st.rounds || 1;
+    const series = rounds > 1;
+    const over = phase === "finished";
+    const final = !series || st.final;
+    let badge, emoji, note, total = "";
+    if (!series) {
+      badge = place ? `${ordinal(place)} place!` : "Race over";
+      emoji = place === 1 ? "🏆" : place ? "🤗" : "🏁";
+      note = over ? "Race over! Look at the big screen." : "Waiting for the others…";
+    } else {
+      // Best of 3 / 5: this race's place, then the running total and overall position.
+      const raceTxt = place ? `${ordinal(place)} in race ${st.round}` : `Race ${st.round}: ${st.dnf ? "didn't finish" : "over"}`;
+      if (over && final) {
+        badge = st.srank ? `${ordinal(st.srank)} overall!` : "Game over";
+        emoji = st.srank === 1 ? "🏆" : "🤗";
+        total = `Total time ${Number(st.total).toFixed(1)}s`;
+        note = st.srank === 1 ? "You won the whole game!" : "Final results on the big screen.";
+      } else {
+        badge = raceTxt;
+        emoji = place === 1 ? "🥇" : place ? "🤗" : "🏁";
+        if (over) {
+          total = `Total ${Number(st.total).toFixed(1)}s · ${ordinal(st.srank || 0)} overall`;
+          note = st.next_in > 0 ? `Race ${st.round + 1} of ${rounds} starts in ${st.next_in}…` : "Next race starting…";
+        } else {
+          note = "Waiting for the others…";
+        }
+      }
+    }
+    $("done-place").textContent = badge;
+    $("done-emoji").textContent = emoji;
+    $("done-total").textContent = total;
+    $("done-total").classList.toggle("hidden", !total);
+    $("done-note").textContent = note;
+    // LEAVE only once the whole game is over, and not tappable straight away, so a last
     // excited tap on the foot buttons can't land on it and throw you out of the results.
     const leave = $("leave-btn");
-    if (phase !== "finished") { leave.classList.add("hidden"); leave.disabled = true; }
+    if (!(over && final)) { leave.classList.add("hidden"); leave.disabled = true; }
     else if (leave.classList.contains("hidden")) {
       leave.classList.remove("hidden"); leave.disabled = true;
       setTimeout(() => { leave.disabled = false; }, 2000);
     }
     show("done");
+  }
+
+  let lastIdle = 0;
+  function updateIdle() {
+    const n = phase === "racing" && st && !st.place ? (st.idle || 0) : 0;
+    $("idle-banner").classList.toggle("hidden", n <= 0);
+    $("idle-n").textContent = n;
+    if (n > 0 && n !== lastIdle) { vibrate([200, 80, 200]); buzz(); }
+    lastIdle = n;
   }
 
   function atHurdle() {

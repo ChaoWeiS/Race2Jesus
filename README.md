@@ -76,6 +76,17 @@ GitHub Pages is updated automatically by `.github/workflows/build.yml` on every 
 
 ## Playing
 
+**Races** (pick in the lobby): **1 RACE**, **BEST OF 3** or **BEST OF 5**. In a best-of game the
+results after each race show that race's times and everyone's running total. The next race starts
+after a 10-second countdown (or press **START NEXT RACE** / Enter). After the last race the
+**lowest total time wins**. Didn't finish a race = slowest finisher's time + 10 s. People who join
+mid-game wait for the next game.
+
+**Standing still:** once the first runner has finished (or after 20 s of no taps at any time), a
+runner who stops tapping gets a big red **5-second countdown** on the TV and on their phone. Any
+tap cancels it, and stopping again starts it again. At 0 they're taken out of the race so it can
+finish (shown as REMOVED). They can scan the QR code to join the next game.
+
 **Two modes** (pick in the lobby):
 
 * **SPRINT**: tap LEFT, RIGHT, LEFT, RIGHT. First to Jesus wins.

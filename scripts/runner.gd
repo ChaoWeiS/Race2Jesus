@@ -19,6 +19,9 @@ var height := 180.0
 var connected := true
 var place := 0
 var waiting := false      # joined mid-race: runs in the next race
+var waiting_text := "NEXT RACE"
+var note_override := ""   # e.g. "REMOVED"
+var idle_left := 0        # > 0: "move or be removed" countdown shown above the runner
 var follow_speed := 9.0
 
 var _body: Node2D
@@ -94,6 +97,8 @@ func hug() -> void:
 
 func set_connected(c: bool) -> void:
 	connected = c
+	if c:
+		note_override = ""
 	_apply_tint()
 	queue_redraw()
 
@@ -105,6 +110,13 @@ func set_place(p: int) -> void:
 
 func set_waiting(w: bool) -> void:
 	waiting = w
+	if not w:
+		waiting_text = "NEXT RACE"
+	queue_redraw()
+
+
+func set_idle(seconds_left: int) -> void:
+	idle_left = seconds_left
 	queue_redraw()
 
 
@@ -193,13 +205,34 @@ func _draw() -> void:
 		draw_string(font, c + Vector2(-nw * 0.5, size * 0.36), num, HORIZONTAL_ALIGNMENT_LEFT, -1, size, UI.INK)
 
 	var note := ""
-	if not connected:
+	if note_override != "":
+		note = note_override
+	elif not connected:
 		note = "OFFLINE"
 	elif waiting:
-		note = "NEXT RACE"
+		note = waiting_text
 	if note != "":
 		var ns := int(size * 0.8)
 		var nw2 := font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, ns).x
 		var np := Vector2(-nw2 * 0.5, tag_y - 8.0)
 		draw_string_outline(font, np, note, HORIZONTAL_ALIGNMENT_LEFT, -1, ns, 8, UI.INK)
 		draw_string(font, np, note, HORIZONTAL_ALIGNMENT_LEFT, -1, ns, UI.RED if not connected else UI.GOLD)
+
+	# "Still there?" countdown: big red bubble with the seconds left
+	if idle_left > 0:
+		var c := Vector2(0, tag_y - 52.0)
+		var pulse := 1.0 + 0.08 * sin(_t * 12.0)
+		var rad: float = 34.0 * pulse
+		draw_circle(c + Vector2(0, 4), rad + 4.0, UI.INK)
+		draw_circle(c, rad, UI.RED)
+		draw_arc(c, rad, 0, TAU, 40, UI.INK, 4.0)
+		var ns := 44
+		var num := str(idle_left)
+		var nw := font.get_string_size(num, HORIZONTAL_ALIGNMENT_LEFT, -1, ns).x
+		draw_string(font, c + Vector2(-nw * 0.5, ns * 0.36), num, HORIZONTAL_ALIGNMENT_LEFT, -1, ns, Color.WHITE)
+		var mv := "MOVE!"
+		var ms := 26
+		var mw := font.get_string_size(mv, HORIZONTAL_ALIGNMENT_LEFT, -1, ms).x
+		var mp := c + Vector2(rad + 10.0, ms * 0.36)
+		draw_string_outline(font, mp, mv, HORIZONTAL_ALIGNMENT_LEFT, -1, ms, 8, UI.INK)
+		draw_string(font, mp, mv, HORIZONTAL_ALIGNMENT_LEFT, -1, ms, UI.RED)
