@@ -338,8 +338,9 @@
     $("pedal-R").classList.toggle("active", jump || nextFoot === "R");
     $("pedal-L").classList.toggle("jump", jump);
     $("pedal-R").classList.toggle("jump", jump);
-    $("pedal-L").querySelector(".lbl").textContent = jump ? "JUMP!" : "LEFT";
-    $("pedal-R").querySelector(".lbl").textContent = jump ? "JUMP!" : "RIGHT";
+    const paddle = mode === "kayak";
+    $("pedal-L").querySelector(".lbl").textContent = jump ? "JUMP!" : paddle ? "PADDLE LEFT" : "LEFT";
+    $("pedal-R").querySelector(".lbl").textContent = jump ? "JUMP!" : paddle ? "PADDLE RIGHT" : "RIGHT";
     if (!jump) $("trip-banner").classList.add("hidden");
     $("jump-banner").classList.toggle("hidden", !jump || !$("trip-banner").classList.contains("hidden"));
   }
@@ -407,10 +408,15 @@
 
   function onOrient(e) {
     if (e.gamma == null) return;
-    if (tiltFallback()) return;   // chose (or fell back to) buttons
-    if (tiltState !== "on") { tiltState = "on"; tiltOnAt = Date.now(); tiltMin = 999; tiltMax = -999; refreshTiltUi(); }
-    tiltVal = tiltVal * 0.4 + e.gamma * 0.6;
+    if (tiltState === "denied") return;   // they chose the buttons
     tiltMin = Math.min(tiltMin, e.gamma); tiltMax = Math.max(tiltMax, e.gamma);
+    if (tiltState === "none") {
+      // We gave up on a "frozen" sensor, but it's moving now after all: back to tilting.
+      if (tiltMax - tiltMin < 8) return;
+      tiltState = "waiting";
+    }
+    if (tiltState !== "on") { tiltState = "on"; tiltOnAt = Date.now(); tiltMin = tiltMax = e.gamma; refreshTiltUi(); }
+    tiltVal = tiltVal * 0.4 + e.gamma * 0.6;
     if (mode === "kayak" && !isLandscape()) {
       const side = tiltVal <= -TILT_DEG ? "L" : tiltVal >= TILT_DEG ? "R" : "";
       if (side && side !== tiltSide) { tiltSide = side; paddleStroke(side); }
@@ -435,12 +441,26 @@
     updateProgress();
   }
 
-  // A sensor that reports exactly the same angle for 4 s while you're meant to be paddling
-  // is broken or fake (some tablets / laptops): switch to the tap buttons.
+  // A sensor that reports EXACTLY the same angle for 6 s is fake (some laptops / tablets give a
+  // fixed 0): switch to the tap buttons. A real phone always wobbles a little, even lying flat,
+  // so a phone resting on the table during the instructions keeps tilt on.
   setInterval(() => {
     if (mode !== "kayak" || tiltState !== "on" || (phase !== "racing" && phase !== "howto")) return;
-    if (Date.now() - tiltOnAt > 4000 && tiltMax - tiltMin < 2) { tiltState = "none"; refreshTiltUi(); }
+    if (Date.now() - tiltOnAt > 6000 && tiltMax - tiltMin < 0.01) { tiltState = "none"; refreshTiltUi(); }
   }, 1000);
+  for (const id of ["use-tilt-race", "use-tilt-howto"]) {
+    $(id).addEventListener("click", () => {   // from the buttons back to tilting (a tap, so iPhones can ask)
+      unlockAudio(); tiltState = "off"; tiltMin = 999; tiltMax = -999; enableTilt(true);
+    });
+  }
+
+  /** Feet for running, paddles for the kayak race (when it falls back to buttons). */
+  function setPedalIcons() {
+    const icon = mode === "kayak" ? "#paddle-shape" : "#foot-shape";
+    for (const use of document.querySelectorAll(".pedal use")) {
+      if (use.getAttribute("href") !== icon) use.setAttribute("href", icon);
+    }
+  }
 
   window.r2jDebug = () => ({ tiltState, tiltVal, tiltMin, tiltMax, mode, phase });
 
@@ -473,8 +493,10 @@
   function updateRaceControls() {
     const kayak = mode === "kayak";
     const tilt = kayak && !tiltFallback();
+    setPedalIcons();
     $("tilt-race").classList.toggle("hidden", !tilt);
     $("race-pedals").classList.toggle("hidden", tilt);
+    $("use-tilt-race").classList.toggle("hidden", !(kayak && !tilt && typeof DeviceOrientationEvent !== "undefined"));
     $("unit").textContent = kayak ? "strokes" : "steps";
     if (kayak) {
       if (tiltState === "off") enableTilt(false);
@@ -490,8 +512,10 @@
     $("howto-title").textContent = kayak ? "KAYAK RACE!" : "HURDLES!";
     $("howto-rules").innerHTML = kayak ? KAYAK_RULES : HURDLE_RULES;
     const tilt = kayak && !tiltFallback();
+    setPedalIcons();
     $("tilt-howto").classList.toggle("hidden", !tilt);
     $("prac-pedals").classList.toggle("hidden", tilt);
+    $("use-tilt-howto").classList.toggle("hidden", !(kayak && !tilt && typeof DeviceOrientationEvent !== "undefined"));
     if (kayak && tiltState === "off") enableTilt(false);
     if (kayak && tiltFallback() && !(st && st.practiced)) $("practice-msg").textContent = "No tilt here: tap LEFT, RIGHT to paddle!";
     renderTilt();
